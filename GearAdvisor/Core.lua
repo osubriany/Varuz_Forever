@@ -1,0 +1,1255 @@
+-- Varuz_Forever GearAdvisor (retail): scores gear for your spec in estimated
+-- DPS and finds the best set from what you wear and carry. See PLAN.md.
+--   * Stats: the profile's weights. Secondary ratings go through the game's
+--     own diminishing returns (GetCombatRatingBonusForCombatRatingValue), on
+--     the set's whole total, so stacking one stat is valued as the game does.
+--   * Tier 2/4-piece, embellishment cap (2), sockets, unique-equipped.
+--   * Use / Equip effects read from the tooltip, plus the profile's notes on
+--     named items. An effect it can't read is flagged, never sold.
+--   * Best set: hill-climb over every slot from what you wear, then tier
+--     pair swaps, then climb again.
+--   * Two best sets, single target and AoE (Mythic+ / cleave bosses), each
+--     with its own weights, tier values and effect values.
+--   * Keep / Sell: see ns.GearAdvisor.Verdict. Kept if either set wants it.
+local ADDON, ns = ...
+local safe, isSecret = ns.safe, ns.isSecret
+local function plain(v) if v == nil or isSecret(v) then return nil end return v end
+
+local GA = {}
+ns.GearAdvisor = GA
+
+-- The mode being scored while solving ("st" / "aoe"); nil: the one on view.
+local scoring
+
+local function db()
+	VaruzForeverDB = VaruzForeverDB or {}
+	VaruzForeverDB.gear = VaruzForeverDB.gear or {}
+	return VaruzForeverDB.gear
+end
+
+---------------------------------------------------------------------------
+-- Profile
+---------------------------------------------------------------------------
+function GA.Profile()
+	local spec = GetSpecialization and GetSpecialization()
+	local id = spec and GetSpecializationInfo and select(1, GetSpecializationInfo(spec))
+	local p = id and ns.GearAdvisorProfiles and ns.GearAdvisorProfiles[id]
+	if not p then return nil end
+	return p, id
+end
+
+-- Weights in use: the profile's (single target or AoE), with any /varuz gear weight overrides.
+-- (cached per mode: scoreSet asks thousands of times a solve; cleared by GA.Invalidate)
+local weightCache = {}
+function GA.Weights(mode)
+	mode = mode or scoring or (db().mode == "aoe" and "aoe" or "st")
+	if weightCache[mode] then return weightCache[mode] end
+	local p = GA.Profile()
+	if not p then return nil end
+	local base = (mode == "aoe" and p.aoeWeights) or p.weights
+	local over = db().weights or {}
+	local w = {}
+	for k, v in pairs(base) do w[k] = over[k] or v end
+	weightCache[mode] = w
+	return w
+end
+
+---------------------------------------------------------------------------
+-- Slots
+---------------------------------------------------------------------------
+local SLOTS = { 1, 2, 3, 15, 5, 9, 10, 6, 7, 8, 11, 12, 13, 14, 16 }
+local SLOT_NAME = {
+	[1] = "Head", [2] = "Neck", [3] = "Shoulders", [15] = "Back", [5] = "Chest", [9] = "Wrist",
+	[10] = "Hands", [6] = "Waist", [7] = "Legs", [8] = "Feet", [11] = "Ring", [12] = "Ring",
+	[13] = "Trinket", [14] = "Trinket", [16] = "Weapon",
+}
+GA.SLOT_NAME = SLOT_NAME
+local LOC_SLOTS = {
+	INVTYPE_HEAD = { 1 }, INVTYPE_NECK = { 2 }, INVTYPE_SHOULDER = { 3 }, INVTYPE_CLOAK = { 15 },
+	INVTYPE_CHEST = { 5 }, INVTYPE_ROBE = { 5 }, INVTYPE_WRIST = { 9 }, INVTYPE_HAND = { 10 },
+	INVTYPE_WAIST = { 6 }, INVTYPE_LEGS = { 7 }, INVTYPE_FEET = { 8 },
+	INVTYPE_FINGER = { 11, 12 }, INVTYPE_TRINKET = { 13, 14 },
+	INVTYPE_RANGED = { 16 }, INVTYPE_RANGEDRIGHT = { 16 }, INVTYPE_2HWEAPON = { 16 },
+	INVTYPE_WEAPON = { 16 }, INVTYPE_WEAPONMAINHAND = { 16 },
+}
+local ARMOR_SLOT = { [1] = true, [3] = true, [5] = true, [9] = true, [10] = true, [6] = true, [7] = true, [8] = true }
+local TIER_SLOT = { [1] = true, [3] = true, [5] = true, [10] = true, [7] = true }
+local RANK = { Explorer = 1, Adventurer = 2, Veteran = 3, Champion = 4, Hero = 5, Myth = 6 }
+
+---------------------------------------------------------------------------
+-- Reading an item (cached by link: a link names one exact item)
+---------------------------------------------------------------------------
+local CR = {
+	crit = CR_CRIT_MELEE or 9, haste = CR_HASTE_MELEE or 18,
+	mastery = CR_MASTERY or 26, vers = CR_VERSATILITY_DAMAGE_DONE or 29,
+}
+local SECONDARY = { "crit", "haste", "mastery", "vers" }
+local STAT_WORD = {
+	{ "critical strike", "crit" }, { "haste", "haste" }, { "mastery", "mastery" },
+	{ "versatility", "vers" }, { "agility", "agility" },
+}
+local TRACK = (ITEM_UPGRADE_TOOLTIP_FORMAT_STRING or "Upgrade Level: %s %d/%d")
+	:gsub("[%^%$%(%)%.%[%]%*%+%-%?]", "%%%0"):gsub("%%s", "(.-)"):gsub("%%d", "%%d+")
+local UNIQUE = ITEM_UNIQUE_EQUIPPABLE or "Unique-Equipped"
+-- Effect lines that don't change damage: never "unscored".
+local HARMLESS = { "damage taken", "stamina", "leech", "avoidance", "movement speed", "create a soulbound",
+	"health", "absorb", "heal" }
+
+-- Tooltips write some numbers as sums: "(1 * 1360484)", "(111803 * 25 / 100 * 1)".
+local function flatten(text)
+	text = text:gsub("(%d),(%d)", "%1%2")
+	return (text:gsub("%(([%d%s%*/%.]+)%)", function(expr)
+		local v, op = nil, "*"
+		for tok in expr:gmatch("%S+") do
+			if tok == "*" or tok == "/" then op = tok
+			else
+				local n = tonumber(tok)
+				if n then
+					if not v then v = n elseif op == "*" then v = v * n elseif n ~= 0 then v = v / n end
+				end
+			end
+		end
+		return v and tostring(math.floor(v + 0.5)) or expr
+	end))
+end
+
+-- "(1 Min, 30 Sec Cooldown)" / "(2 Min Cooldown)" / "(90 Sec Cooldown)" -> seconds
+local function cooldownOf(text)
+	local m = tonumber(text:match("(%d+) Min"))
+	local s = tonumber(text:match("(%d+) Sec Cooldown")) or tonumber(text:match(", (%d+) Sec"))
+	if not m and not s then return nil end
+	return (m or 0) * 60 + (s or 0)
+end
+
+-- One Use: / Equip: line -> an effect, or nil if it can't be read.
+--   { kind = "stat", stat = "mastery"|"avg"|"highest"|"agility", amount, uptime, others = -N }
+--   { kind = "dps", dps = N, aoe = bool }
+-- Haste as a fraction (hasted proc rates scale with it).
+local function hasteFrac()
+	local h = plain(safe(GetHaste))
+	return type(h) == "number" and h / 100 or 0
+end
+
+-- rate: { ppm = N, hasted = bool } from the profile (item ID or embellishment),
+-- else p.defaultPpm. Uptime of a proc buff of D sec at ppm procs a minute:
+-- 1 - e^(-ppm*D/60) when a new proc refreshes it; ppm*D/60 copies at once
+-- when they overlap (capped at "up to N").
+local function parseEffect(raw, p, rate)
+	local text = flatten(raw)
+	local lower = text:lower()
+	local isUse = lower:find("^use:") ~= nil
+	local dur = tonumber(lower:match("for (%d+) sec"))
+	local cd = isUse and cooldownOf(text) or nil
+	local function uptimeOf(isVenom)
+		if isUse then
+			if not (cd and dur) then return nil end
+			return math.min(1, dur / cd) * (p.syncCooldowns[cd] and p.syncBonus or 1)
+		end
+		if isVenom then return p.venomUptime end
+		if lower:find("chance") or lower:find("sometimes") then
+			local ppm = rate and rate.ppm or p.defaultPpm
+			if ppm and dur then
+				if rate and rate.hasted then ppm = ppm * (1 + hasteFrac()) end
+				local n = ppm * dur / 60
+				if lower:find("overlap") then
+					local cap = tonumber(lower:match("up to (%d+) times")) or tonumber(lower:match("up to (%d+) stacks"))
+					return cap and math.min(n, cap) or n
+				end
+				return 1 - math.exp(-n)
+			end
+			-- no duration in the text: the old flat guess
+			return p.procUptime * (lower:find("overlap") and 2 or 1)
+		end
+		return 1 -- a flat Equip stat
+	end
+	-- Venomcursed: "+X to one stat but reduce your other secondary stats by Y"
+	local others = tonumber(lower:match("reduce your other secondary stats by (%d+)"))
+	local amount, stat
+	for _, sw in ipairs(STAT_WORD) do
+		local a = lower:match(sw[1] .. " by (%d+)") or lower:match("(%d+) " .. sw[1])
+			or lower:match("(%d+) strength or " .. sw[1])
+		if a then amount, stat = tonumber(a), sw[2] break end
+	end
+	if not stat then
+		local a = lower:match("highest secondary stat by (%d+)") or lower:match("(%d+) of your highest secondary")
+		if a then amount, stat = tonumber(a), "highest" end
+	end
+	if not stat then
+		local a = lower:match("random secondary stat by (%d+)") or lower:match("(%d+) of a random secondary")
+			or lower:match("grant (%d+) secondary stats")
+		if a then amount, stat = tonumber(a), "avg" end
+	end
+	if amount and stat then
+		local up = uptimeOf(others ~= nil)
+		if not up then return nil end
+		return { kind = "stat", stat = stat, amount = amount, uptime = up, others = others and -others or nil }
+	end
+	local dmg = tonumber(lower:match("deal[s]? (%d+)") or lower:match("(%d+) %a+ damage"))
+	if dmg then
+		-- "bombard your target three times, each time dealing X"
+		local times = lower:find("three times") and 3 or lower:find("twice") and 2 or lower:find("two times") and 2 or 1
+		dmg = dmg * times
+		local aoe = lower:find("all nearby enemies") or lower:find("nearby enemies") or lower:find("split between")
+		if isUse then
+			if not cd then return nil end
+			return { kind = "dps", dps = dmg / cd * (p.syncCooldowns[cd] and p.syncBonus or 1), aoe = aoe }
+		end
+		local ppm = rate and rate.ppm or p.procsPerMinute
+		if rate and rate.hasted then ppm = ppm * (1 + hasteFrac()) end
+		return { kind = "dps", dps = dmg * ppm / 60, aoe = aoe }
+	end
+	return nil
+end
+
+-- The first number in an effect line (for scaling a known item to its item level).
+local function firstNumber(raw)
+	local n = flatten(raw):match("(%d%d+)")
+	return tonumber(n)
+end
+
+-- "+16 Critical Strike & +7 Mastery", "+32 Primary Stat", "Mastery by 29",
+-- "critical strike effectiveness by 2%" -> ratings, Agility, crit effectiveness
+local function statsIn(text)
+	local low = text:lower():gsub("(%d),(%d)", "%1%2")
+	local r, agi, ce = {}, 0, 0
+	ce = tonumber(low:match("critical strike effectiveness by ([%d%.]+)")) or 0
+	local rest = low:gsub("critical strike effectiveness[^%.]*", "")
+	for _, sw in ipairs(STAT_WORD) do
+		local n = tonumber(rest:match("(%d+) " .. sw[1]) or rest:match(sw[1] .. " by (%d+)"))
+		if n then if sw[2] == "agility" then agi = agi + n else r[sw[2]] = (r[sw[2]] or 0) + n end end
+	end
+	local prim = tonumber(rest:match("(%d+) primary stat") or rest:match("primary stat by (%d+)") or rest:match("agility or strength by (%d+)"))
+	if prim then agi = agi + prim end
+	return r, agi, ce
+end
+
+local items = {} -- link -> info
+local function readItem(link)
+	if type(link) ~= "string" or isSecret(link) then return nil end
+	local it = items[link]
+	if it ~= nil then return it or nil end
+	local p = GA.Profile()
+	if not p then return nil end
+	local name, _, _, ilvl, reqLevel, _, _, _, equipLoc, _, _, classID, subclassID, _, _, setID = safe(C_Item.GetItemInfo or GetItemInfo, link)
+	if type(name) ~= "string" or isSecret(name) then return nil end -- not loaded yet: try later
+	local slots = LOC_SLOTS[equipLoc or ""]
+	if not slots then items[link] = false return nil end
+	ilvl = plain(safe(C_Item.GetDetailedItemLevelInfo or GetDetailedItemLevelInfo, link)) or ilvl
+	local itemID = tonumber(link:match("item:(%d+)"))
+	it = { link = link, id = itemID, name = name, ilvl = ilvl or 0, slots = slots, equipLoc = equipLoc, setID = plain(setID),
+		agi = 0, wdps = 0, sockets = 0, r = { crit = 0, haste = 0, mastery = 0, vers = 0 },
+		procs = {}, flat = 0, flatAoe = 0, notes = {}, setProcs = {} }
+	-- usable by this spec?
+	local usable = true
+	if slots[1] == 16 and not p.weapons[equipLoc] then usable = false end
+	if ARMOR_SLOT[slots[1]] and classID == 4 and subclassID ~= p.armor and subclassID ~= 0 and equipLoc ~= "INVTYPE_CLOAK" then
+		usable = false
+	end
+	if type(reqLevel) == "number" and reqLevel > (UnitLevel("player") or 0) then usable = false end
+	-- stats
+	local stats = safe(C_Item.GetItemStats or GetItemStats, link)
+	local hasPrimary, otherPrimary = false, false
+	for k, v in pairs(type(stats) == "table" and stats or {}) do
+		if type(v) == "number" then
+			if k:find("AGILITY") then it.agi = it.agi + v hasPrimary = true
+			elseif k:find("STRENGTH") or k:find("INTELLECT") then otherPrimary = true
+			elseif k == "ITEM_MOD_CRIT_RATING_SHORT" then it.r.crit = it.r.crit + v
+			elseif k == "ITEM_MOD_HASTE_RATING_SHORT" then it.r.haste = it.r.haste + v
+			elseif k == "ITEM_MOD_MASTERY_RATING_SHORT" then it.r.mastery = it.r.mastery + v
+			elseif k == "ITEM_MOD_VERSATILITY" then it.r.vers = it.r.vers + v
+			elseif k == "ITEM_MOD_DAMAGE_PER_SECOND_SHORT" then it.wdps = it.wdps + v
+			elseif k:find("^EMPTY_SOCKET") then it.sockets = it.sockets + v end
+		end
+	end
+	if otherPrimary and not hasPrimary then usable = false end
+	-- tooltip: track, unique, embellished, red text, effects
+	local known = itemID and p.known[itemID]
+	local data = C_TooltipInfo and C_TooltipInfo.GetHyperlink and safe(C_TooltipInfo.GetHyperlink, link)
+	local effectLines, setLines = {}, {}
+	local gemLines, enchText = {}, nil
+	local LT = Enum and Enum.TooltipDataLineType or {}
+	for _, line in ipairs(type(data) == "table" and data.lines or {}) do
+		local text, col = line.leftText, line.leftColor
+		if type(text) == "string" and not isSecret(text) then
+			local tr = text:match(TRACK)
+			if tr then
+				it.track = RANK[tr] it.trackName = tr
+				local a, b = text:match("(%d+)/(%d+)")
+				it.upCur, it.upMax = tonumber(a), tonumber(b)
+			end
+			if text:find(UNIQUE, 1, true) then it.unique = true end
+			if text:find("Embellished") then it.emb = true end
+			if col and type(col.r) == "number" and not isSecret(col.r) and col.r > 0.95 and col.g < 0.2 and col.b < 0.2 then
+				usable = false
+			end
+			if text:find("^Use:") or text:find("^Equip:") then effectLines[#effectLines + 1] = text end
+			-- gems in sockets, and the enchant (line types where the game gives them)
+			if LT.GemSocket and line.type == LT.GemSocket then gemLines[#gemLines + 1] = text
+			elseif (LT.ItemEnchantmentPermanent and line.type == LT.ItemEnchantmentPermanent) or text:find("^Enchanted:") then
+				enchText = text:gsub("^Enchanted:%s*", "")
+			end
+			-- a crafted/world set's bonus ("(2) Set: ..."); tier lines name a spec and are valued by the profile
+			local need, rest = text:match("^%((%d)%) Set ?: ?(.+)")
+			if need then setLines[#setLines + 1] = { tonumber(need), rest } end
+		end
+	end
+	if known then
+		-- calibrated value, scaled by this copy's own effect number (or item level)
+		local scale
+		-- (the first effect line that changes damage: not "damage taken" and the like)
+		local n
+		for _, text in ipairs(effectLines) do
+			local harmless = false
+			for _, h in ipairs(HARMLESS) do if text:lower():find(h, 1, true) then harmless = true end end
+			if not harmless and not n then n = firstNumber(text) end
+		end
+		if known.ref and n then scale = n / known.ref
+		else scale = 1.012 ^ ((it.ilvl or known.refIlvl) - known.refIlvl) end
+		it.flat = known.share * p.baseDps * scale
+		it.flatAoe = it.flat * (known.aoe or 1)
+		it.known = known.note
+	else
+		for _, text in ipairs(effectLines) do
+			local lower = text:lower()
+			local emb
+			for _, em in ipairs(p.embellish) do
+				if text:find(em.match, 1, true) then emb = em end
+			end
+			local rate = (emb and emb.ppm and { ppm = emb.ppm, hasted = emb.hasted }) or (itemID and p.rppm and p.rppm[itemID])
+			local e = parseEffect(text, p, rate)
+			if emb then
+				it.emb = true
+				it.notes[#it.notes + 1] = emb.note
+				if emb.share then
+					it.flat = it.flat + emb.share * p.baseDps
+					it.flatAoe = it.flatAoe + emb.share * p.baseDps
+				elseif e then
+					it.procs[#it.procs + 1] = e
+				end
+			elseif e then
+				if e.kind == "dps" then
+					it.flat = it.flat + e.dps
+					it.flatAoe = it.flatAoe + e.dps * (e.aoe and p.aoeTargets or 1)
+				else
+					it.procs[#it.procs + 1] = e
+				end
+			else
+				local harmless = false
+				for _, h in ipairs(HARMLESS) do if lower:find(h, 1, true) then harmless = true end end
+				if not harmless then it.unknown = text end
+			end
+		end
+	end
+	-- gems: IDs from the link (item:id:enchant:gem1:gem2:gem3:gem4), stats from the lines
+	local fields = {}
+	for f in ((link:match("item:([%-%d:]*)") or "") .. ":"):gmatch("([^:]*):") do fields[#fields + 1] = f end
+	it.gems = {}
+	local gi = 0
+	for _, gtext in ipairs(gemLines) do
+		if gtext:find("%d") then
+			gi = gi + 1
+			local id = tonumber(fields[2 + gi])
+			local gr, gagi = statsIn(gtext)
+			local known
+			for _, o in ipairs(p.gems or {}) do if o.id == id then known = o end end
+			it.gems[#it.gems + 1] = { id = id, r = gr, agi = gagi, color = known and known.color, powerful = known and known.critEffPerColor ~= nil,
+				name = (known and known.name) or (id and C_Item.GetItemNameByID and plain(safe(C_Item.GetItemNameByID, id))) or gtext }
+		end
+	end
+	it.emptySockets = math.max(0, (it.sockets or 0) - #it.gems)
+	local enchID = tonumber(fields[2])
+	if enchText or (enchID and enchID > 0) then
+		local er, eagi, ece = statsIn(enchText or "")
+		it.ench = { id = enchID, text = enchText, r = er, agi = eagi, critEff = ece }
+	end
+	for _, sl in ipairs(setLines) do
+		local e = parseEffect("Equip: " .. sl[2], p, itemID and p.rppm and p.rppm[itemID])
+		if e then it.setProcs[#it.setProcs + 1] = { need = sl[1], e = e } end
+	end
+	it.usable = usable
+	items[link] = it
+	return it
+end
+GA.ReadItem = readItem
+
+---------------------------------------------------------------------------
+-- Diminishing returns (level 90, from Wowhead / MythicDrake / Maxroll):
+-- percent from rating, before the penalty -> after it. Past 30% each further
+-- 10% is worth 10% less, down to half; 126% is the most rating can give.
+---------------------------------------------------------------------------
+local DR = { { 30, 1.0 }, { 40, 0.9 }, { 50, 0.8 }, { 60, 0.7 }, { 80, 0.6 }, { 200, 0.5 } }
+local function afterDR(pct)
+	local out, prev = 0, 0
+	for _, band in ipairs(DR) do
+		local top, mult = band[1], band[2]
+		if pct <= top then return out + (pct - prev) * mult end
+		out = out + (top - prev) * mult
+		prev = top
+	end
+	return out -- (capped)
+end
+GA.AfterDR = afterDR
+-- Rating for 1% before the penalty at level 90, if the game can't tell us.
+local RATING_PER_PCT = { crit = 46, mastery = 46, haste = 44, vers = 54 }
+
+local other = {}    -- rating that isn't from gear (enchants, gems, buffs), per stat
+local perPoint = {} -- percent per rating point before diminishing returns
+local ratingBonus = GetCombatRatingBonusForCombatRatingValue
+
+-- Rating -> "full-value points": what that much rating is worth after the
+-- penalty, in rating that would have had no penalty.
+local function effectivePoints(stat, rating)
+	if rating <= 0 then return 0 end
+	local ppp = perPoint[stat] or (1 / RATING_PER_PCT[stat])
+	return afterDR(rating * ppp) / ppp
+end
+GA.EffectivePoints = effectivePoints
+-- For the window: rating -> percent before and after the penalty.
+function GA.Percent(stat, rating)
+	local ppp = perPoint[stat] or (1 / RATING_PER_PCT[stat])
+	return rating * ppp, afterDR(rating * ppp)
+end
+
+local function goalAdjust(stat, pts, w, p)
+	local g = p.goals[stat]
+	if not g then return pts * w end
+	local ppp = perPoint[stat] or (1 / RATING_PER_PCT[stat])
+	local pct = pts * ppp
+	if pct <= g.pct then return pts * w * (g.below or 1) end
+	local at = g.pct / ppp
+	return at * w * (g.below or 1) + (pts - at) * w * (g.above or 1)
+end
+
+-- What a stat effect adds while it's up, against the set's own totals, so a
+-- burst of Mastery on top of a lot of Mastery is worth less (as in game).
+local function procValue(e, r, w)
+	local function gain(stat, amount)
+		if stat == "agility" then return amount * w.agility end
+		local before = effectivePoints(stat, r[stat])
+		local after = effectivePoints(stat, math.max(0, r[stat] + amount))
+		return (after - before) * w[stat]
+	end
+	local v = 0
+	if e.stat == "avg" then
+		for _, s in ipairs(SECONDARY) do v = v + gain(s, e.amount) / 4 end
+	elseif e.stat == "highest" then
+		local top, best = "mastery", -1
+		for _, s in ipairs(SECONDARY) do if r[s] > best then top, best = s, r[s] end end
+		v = gain(top, e.amount)
+	else
+		v = gain(e.stat, e.amount)
+		if e.others then
+			for _, s in ipairs(SECONDARY) do
+				if s ~= e.stat then v = v + gain(s, e.others) end
+			end
+		end
+	end
+	return v * e.uptime
+end
+
+-- Scratch tables, reused by every scoreSet call (a solve makes thousands of
+-- calls; fresh tables each time were 10-20 MB of garbage and a long hitch).
+-- The returned rating table is scratch too: copy it to keep it.
+local S_R, S_SETS, S_UNI, S_ALL, S_CNT = {}, {}, {}, {}, {}
+local function copyR(r) return { crit = r.crit, haste = r.haste, mastery = r.mastery, vers = r.vers } end
+-- The background solve yields when its slice of a frame is used up.
+local solver, sliceStart, calls = nil, 0, 0
+local SLICE_MS = 6
+local function maybeYield()
+	calls = calls + 1
+	if calls % 32 == 0 and solver and coroutine.running() == solver and debugprofilestop() - sliceStart > SLICE_MS then
+		coroutine.yield()
+	end
+end
+
+local function scoreSet(set)
+	maybeYield()
+	local p = GA.Profile()
+	local w = GA.Weights()
+	if not p then return 0 end
+	local aoe = (scoring or GA.ViewMode()) == "aoe"
+	local agi, wdps, sockets, flat, emb = 0, 0, 0, 0, 0
+	local r = S_R
+	r.crit, r.haste, r.mastery, r.vers = other.crit or 0, other.haste or 0, other.mastery or 0, other.vers or 0
+	local sets, uniques = wipe(S_SETS), wipe(S_UNI)
+	for slot, it in pairs(set) do
+		agi = agi + it.agi
+		if slot == 16 then wdps = wdps + it.wdps end
+		sockets = sockets + it.sockets
+		flat = flat + (aoe and it.flatAoe or it.flat)
+		for _, s in ipairs(SECONDARY) do r[s] = r[s] + it.r[s] end
+		if it.emb then emb = emb + 1 end
+		if it.setID and TIER_SLOT[slot] then sets[it.setID] = (sets[it.setID] or 0) + 1 end
+		if it.unique then
+			if uniques[it.name] then return -math.huge end
+			uniques[it.name] = true
+		end
+	end
+	if emb > p.maxEmbellish then return -math.huge end
+	local score = agi * w.agility + wdps * w.wdps + flat + sockets * p.socket * p.baseDps
+	for _, s in ipairs(SECONDARY) do score = score + goalAdjust(s, effectivePoints(s, r[s]), w[s], p) end
+	for _, it in pairs(set) do
+		for _, e in ipairs(it.procs) do score = score + procValue(e, r, w) end
+	end
+	-- crafted/world set bonuses, once each, when enough pieces are worn
+	local allSets, counted = wipe(S_ALL), wipe(S_CNT)
+	for _, it in pairs(set) do
+		if it.setID and #it.setProcs > 0 then allSets[it.setID] = (allSets[it.setID] or 0) + 1 end
+	end
+	for _, it in pairs(set) do
+		for _, sp in ipairs(it.setProcs) do
+			local key = it.setID and (it.setID .. ":" .. sp.need)
+			if key and not counted[key] and allSets[it.setID] >= sp.need then
+				counted[key] = true
+				if sp.e.kind == "dps" then score = score + sp.e.dps * ((aoe and sp.e.aoe) and p.aoeTargets or 1)
+				else score = score + procValue(sp.e, r, w) end
+			end
+		end
+	end
+	local tierCount = 0
+	for _, n in pairs(sets) do if n > tierCount then tierCount = n end end
+	for need, share in pairs(aoe and p.aoeTier or p.tier) do
+		if tierCount >= need then score = score + share * p.baseDps end
+	end
+	return score, tierCount, r
+end
+GA.ScoreSet = scoreSet
+
+---------------------------------------------------------------------------
+-- What you have: worn, and in your bags
+---------------------------------------------------------------------------
+local function worn()
+	local set = {}
+	for _, slot in ipairs(SLOTS) do
+		local link = GetInventoryItemLink("player", slot)
+		local it = link and readItem(link)
+		if it then set[slot] = it end
+	end
+	return set
+end
+
+local function measureOther(set)
+	for stat, cr in pairs(CR) do
+		local total = plain(safe(GetCombatRating, cr)) or 0
+		local gear = 0
+		for _, it in pairs(set) do gear = gear + it.r[stat] end
+		other[stat] = math.max(0, total - gear)
+		-- percent per point from the game (100 rating is far below any penalty);
+		-- if it looks wrong, the published level 90 numbers
+		local pct = ratingBonus and plain(safe(ratingBonus, cr, 100))
+		local fromGame = type(pct) == "number" and pct / 100 or nil
+		local published = 1 / RATING_PER_PCT[stat]
+		if fromGame and UnitLevel("player") == 90 and (fromGame < published * 0.5 or fromGame > published * 2) then fromGame = nil end
+		perPoint[stat] = fromGame
+	end
+end
+
+local function candidates()
+	local list = {}
+	local last = (NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4)
+	for bag = 0, last do
+		local n = plain(C_Container.GetContainerNumSlots(bag)) or 0
+		for slot = 1, n do
+			local info = C_Container.GetContainerItemInfo(bag, slot)
+			local link = type(info) == "table" and plain(info.hyperlink)
+			local it = link and readItem(link)
+			if it and it.usable then
+				list[#list + 1] = { it = it, bag = bag, slot = slot, key = bag .. ":" .. slot }
+			end
+		end
+	end
+	return list
+end
+
+---------------------------------------------------------------------------
+-- Best set: hill-climb. Solved twice, once per mode: a single-target set
+-- (raid bosses with one target) and an AoE set (Mythic+, cleave bosses).
+-- An item either set wants is kept.
+---------------------------------------------------------------------------
+local MODES = { "st", "aoe" }
+local MODE_NAME = { st = "single-target", aoe = "AoE" }
+GA.MODES, GA.MODE_NAME = MODES, MODE_NAME
+local results = {} -- mode -> { best = {slot = cand}, score, wornScore, swaps, keep = {link = reason}, ... }
+local keepAll = {}  -- link -> reason (either set) or false (neither)
+local dirty = true
+local newUpgrades -- (below)
+
+local function solve(mode, wornSet, pool)
+	local p = GA.Profile()
+	scoring = mode
+	-- the working set: slot -> candidate ({it, bag, slot, key} or worn {it, worn = slot})
+	local cur = {}
+	for slot, it in pairs(wornSet) do cur[slot] = { it = it, worn = slot, key = "w" .. slot } end
+	local scratchSet = {}
+	local function setOf(of)
+		local s = wipe(scratchSet)
+		for slot, c in pairs(of) do s[slot] = c.it end
+		return s
+	end
+	local function used(of, key, except)
+		for slot, c in pairs(of) do if slot ~= except and c.key == key then return true end end
+		return false
+	end
+	local wornScore = scoreSet(setOf(cur))
+	local best = wornScore
+	-- every worn piece can also move to the other ring / trinket slot
+	local all = {}
+	for _, c in ipairs(pool) do all[#all + 1] = c end
+	for _, c in pairs(cur) do all[#all + 1] = c end
+	local function climb()
+		for _ = 1, 40 do
+			local gain, move = 0, nil
+			for _, c in ipairs(all) do
+				for _, slot in ipairs(c.it.slots) do
+					if cur[slot] ~= c and not used(cur, c.key, slot) then
+						local old = cur[slot]
+						cur[slot] = c
+						local s = scoreSet(setOf(cur))
+						cur[slot] = old
+						if s - best > gain + 0.5 then gain, move = s - best, { slot, c } end
+					end
+				end
+			end
+			if not move then return end
+			cur[move[1]] = move[2]
+			best = best + gain
+		end
+	end
+	climb()
+	-- tier pair swaps: two tier slots at once (a climb alone can stop at 3 pieces)
+	local tierSlots = {}
+	for slot in pairs(TIER_SLOT) do tierSlots[#tierSlots + 1] = slot end
+	for i = 1, #tierSlots do
+		for j = i + 1, #tierSlots do
+			local a, b = tierSlots[i], tierSlots[j]
+			for _, ca in ipairs(all) do
+				if ca.it.slots[1] == a and ca.it.setID then
+					for _, cb in ipairs(all) do
+						if cb.it.slots[1] == b and cb.it.setID == ca.it.setID and not used(cur, ca.key, a) and not used(cur, cb.key, b) then
+							local oa, ob = cur[a], cur[b]
+							cur[a], cur[b] = ca, cb
+							local s = scoreSet(setOf(cur))
+							if s > best + 0.5 then best = s else cur[a], cur[b] = oa, ob end
+						end
+					end
+				end
+			end
+		end
+	end
+	climb()
+	-- swaps against what you wear
+	local swaps = {}
+	for _, slot in ipairs(SLOTS) do
+		local c = cur[slot]
+		if c and c.worn ~= slot then
+			local single = {}
+			for s, cc in pairs(cur) do single[s] = cc end
+			single[slot] = wornSet[slot] and { it = wornSet[slot], key = "w" .. slot } or nil
+			local without = scoreSet(setOf(single))
+			swaps[#swaps + 1] = { slot = slot, cand = c, from = wornSet[slot], gain = best - without }
+		end
+	end
+	-- keep / sell: each bag item's value swapped into this mode's best set
+	local keep = {}
+	local NEED = { [11] = 2, [13] = 2 }
+	local bySlotGroup = {}
+	for _, c in ipairs(pool) do
+		local bestHere = -math.huge
+		for _, slot in ipairs(c.it.slots) do
+			local old = cur[slot]
+			if old ~= c then
+				cur[slot] = c
+				local s = scoreSet(setOf(cur))
+				cur[slot] = old
+				if s > bestHere then bestHere = s end
+			else
+				bestHere = best
+			end
+		end
+		local g = c.it.slots[1]
+		bySlotGroup[g] = bySlotGroup[g] or {}
+		table.insert(bySlotGroup[g], { c = c, value = bestHere })
+	end
+	-- lowest track you wear in each slot group
+	local wornTrack = {}
+	for _, it in pairs(wornSet) do
+		local g = it.slots[1]
+		if it.track and (not wornTrack[g] or it.track < wornTrack[g]) then wornTrack[g] = it.track end
+	end
+	local inBest = {}
+	for _, c in pairs(cur) do inBest[c.key] = true end
+	local label = MODE_NAME[mode]
+	for g, list in pairs(bySlotGroup) do
+		table.sort(list, function(x, y) return x.value > y.value end)
+		for i, e in ipairs(list) do
+			local c = e.c
+			local it, why = c.it, nil
+			if inBest[c.key] then why = "in your " .. label .. " set"
+			elseif i <= (NEED[g] or 1) then why = ("best %s spare for %s (%+.1f%% if worn)"):format(label, SLOT_NAME[g], (e.value - best) / p.baseDps * 100)
+			elseif it.track and wornTrack[g] and it.track >= wornTrack[g] then why = "same upgrade track as what you wear: other combinations may need it"
+			elseif it.setID and TIER_SLOT[g] then why = "tier piece"
+			elseif it.emb then why = "embellished"
+			elseif it.known then why = it.known
+			elseif it.unknown then why = "has an effect GearAdvisor can't score: sim it" end
+			keep[it.link] = why or false
+		end
+	end
+	local _, tierBest, rBest = scoreSet(setOf(cur))
+	rBest = copyR(rBest)
+	local _, tierWorn, rWorn = scoreSet(wornSet)
+	rWorn = copyR(rWorn)
+	scoring = nil
+	return { mode = mode, best = cur, score = best, wornScore = wornScore, tierBest = tierBest, tierWorn = tierWorn,
+		rBest = rBest, rWorn = rWorn, swaps = swaps, keep = keep, at = GetTime(), profile = p }
+end
+
+local function solveAll()
+	local res, kAll = {}, {}
+	if not GA.Profile() then results, keepAll = res, kAll return end
+	local wornSet = worn()
+	measureOther(wornSet)
+	local pool = candidates()
+	for _, mode in ipairs(MODES) do
+		res[mode] = solve(mode, wornSet, pool)
+		res[mode].pool, res[mode].worn = pool, wornSet
+		local ok, err = pcall(finish, mode, res[mode], wornSet)
+		if not ok then geterrorhandler()(err) end
+	end
+	-- one verdict per item: kept if either set wants it (the set that wants it
+	-- most says why); fine to sell only when neither does
+	for _, mode in ipairs(MODES) do
+		for link, why in pairs(res[mode].keep) do
+			local had = kAll[link]
+			if why and not had then kAll[link] = why
+			elseif had == nil then kAll[link] = false end
+		end
+	end
+	-- items both sets use
+	local st, aoe = res.st, res.aoe
+	for slot, c in pairs(st.best) do
+		for _, c2 in pairs(aoe.best) do
+			if c2.key == c.key then c.both = true c2.both = true end
+		end
+	end
+	results, keepAll = res, kAll
+end
+
+-- The mode the window shows (and "/varuz gear equip" equips by default).
+function GA.ViewMode() return db().mode == "aoe" and "aoe" or "st" end
+
+-- One mode's result (default: the one on view), and the table of both.
+-- Never solves on the spot: it starts a background solve (a few ms each
+-- frame, out of combat) and returns the last result meanwhile. Tooltips and
+-- bag repaints ask often; a solve there was the 100-600 ms hitch.
+local startSolve
+function GA.Result(mode)
+	if (dirty or not next(results)) and not solver and not InCombatLockdown() then startSolve() end
+	return results[mode or GA.ViewMode()], results
+end
+function GA.Solving() return solver ~= nil end
+
+-- Keep this item? true + reason, or false when selling is fine, or nil (no opinion).
+function GA.Verdict(link)
+	GA.Result()
+	if type(link) ~= "string" then return nil end
+	local v = keepAll[link]
+	if v == nil then return nil end
+	return v and true or false, v or nil
+end
+
+-- Where an item sits in each set: { st = {slot, worn, gain}, aoe = ... }.
+function GA.Placement(it)
+	local _, all = GA.Result()
+	local out = {}
+	for mode, r in pairs(all) do
+		for slot, c in pairs(r.best) do
+			if c.it == it then
+				local gain
+				for _, sw in ipairs(r.swaps) do if sw.cand == c then gain = sw.gain end end
+				out[mode] = { slot = slot, worn = c.worn == slot, gain = gain }
+			end
+		end
+	end
+	return out
+end
+
+-- For the bag window: is this bag slot an upgrade (in either best set, not worn)?
+-- Returns the slot and which set(s): "st", "aoe" or "both".
+function ns.BagItemUpgrade(bag, slot, link)
+	local _, all = GA.Result()
+	local where, which
+	for _, mode in ipairs(MODES) do
+		local r = all[mode]
+		if r then
+			for s, c in pairs(r.best) do
+				if c.bag == bag and c.slot == slot then
+					where = where or s
+					which = which and "both" or mode
+				end
+			end
+		end
+	end
+	return where, which
+end
+
+---------------------------------------------------------------------------
+-- Any item against your sets: quest rewards, the Great Vault, the
+-- Adventure Guide, upgrades. All in DPS against that mode's best set.
+---------------------------------------------------------------------------
+-- Best gain from putting `it` (a readItem table) into `mode`'s best set, over
+-- the slots it fits. Returns gain (DPS), slot. nil when it can't go in.
+local function gainOf(it, mode)
+	local r = results[mode]
+	if not (r and it and it.usable) then return nil end
+	local set = {}
+	for slot, c in pairs(r.best) do set[slot] = c.it end
+	local was = scoring
+	scoring = mode
+	local bestGain, bestSlot = nil, nil
+	for _, slot in ipairs(it.slots) do
+		local old = set[slot]
+		set[slot] = it
+		local s = scoreSet(set)
+		set[slot] = old
+		if s > -math.huge and (not bestGain or s - r.score > bestGain) then bestGain, bestSlot = s - r.score, slot end
+	end
+	scoring = was
+	return bestGain, bestSlot
+end
+
+-- An item link against both sets: { st = {gain, slot, pct}, aoe = {...} }, it.
+-- nil while the item isn't loaded, or when your spec can't use it.
+function GA.GainFor(link)
+	local p = GA.Profile()
+	if not p or InCombatLockdown() then return nil end
+	GA.Result()
+	local it = readItem(link)
+	if not (it and it.usable) then return nil, it end
+	local out = {}
+	for _, mode in ipairs(MODES) do
+		local g, slot = gainOf(it, mode)
+		if g then out[mode] = { gain = g, slot = slot, pct = g / p.baseDps * 100 } end
+	end
+	return out, it
+end
+
+-- Why an item scores what it does in a slot of `mode`'s best set, against
+-- what that set has there now. A short list of "+0.8% Agility" style parts.
+function GA.Explain(it, slot, mode)
+	local p, r = GA.Profile(), results[mode]
+	if not (p and r and it) then return "" end
+	local set = {}
+	for s, c in pairs(r.best) do set[s] = c.it end
+	local old = set[slot]
+	local was = scoring
+	scoring = mode
+	local w = GA.Weights(mode)
+	local before, tierB, rB = scoreSet(set)
+	rB = copyR(rB)
+	set[slot] = it
+	local after, tierA, rA = scoreSet(set)
+	set[slot] = old
+	scoring = was
+	if after == -math.huge then return "can't be worn with your set (unique-equipped)" end
+	local aoe = mode == "aoe"
+	local function pc(v) return v / p.baseDps * 100 end
+	local parts = {}
+	local agi = (it.agi - (old and old.agi or 0)) * w.agility
+	if slot == 16 then agi = agi + (it.wdps - (old and old.wdps or 0)) * w.wdps end
+	local eff = (aoe and it.flatAoe or it.flat) - (old and (aoe and old.flatAoe or old.flat) or 0)
+	for _, e in ipairs(it.procs) do eff = eff + procValue(e, rA, w) end
+	for _, e in ipairs(old and old.procs or {}) do eff = eff - procValue(e, rB, w) end
+	local sock = ((it.sockets or 0) - (old and old.sockets or 0)) * p.socket * p.baseDps
+	local tierShare = 0
+	for need, share in pairs(aoe and p.aoeTier or p.tier) do
+		if tierA >= need then tierShare = tierShare + share end
+		if tierB >= need then tierShare = tierShare - share end
+	end
+	local tier = tierShare * p.baseDps
+	local stats = (after - before) - agi - eff - sock - tier
+	local function add(v, label)
+		if math.abs(pc(v)) >= 0.05 then parts[#parts + 1] = ("%+.1f%% %s"):format(pc(v), label) end
+	end
+	add(agi, slot == 16 and "Agility and weapon damage" or "Agility")
+	add(stats, "secondary stats (after DR)")
+	add(eff, it.known and "effect (calibrated)" or "effect")
+	add(tier, ("tier (%d to %d pieces)"):format(tierB, tierA))
+	add(sock, "socket")
+	if #parts == 0 then return "about the same" end
+	return table.concat(parts, ", ")
+end
+
+-- Every item you own for one slot group (11 = rings, 13 = trinkets), ranked
+-- by what it adds to `mode`'s best set: { {it, gain, slot, inBest, worn, where}, ... }
+local GROUP_OF = { [12] = 11, [14] = 13 }
+GA.GROUP_OF = GROUP_OF
+function GA.SlotOptions(group, mode)
+	local r = GA.Result(mode)
+	if not r then return {} end
+	local seen, list = {}, {}
+	local function add(it, where)
+		if not it or seen[it.link] or not it.usable then return end
+		if (GROUP_OF[it.slots[1]] or it.slots[1]) ~= group then return end
+		seen[it.link] = true
+		local inBest
+		for s, c in pairs(r.best) do if c.it == it then inBest = s end end
+		local gain, slot = 0, inBest
+		if not inBest then gain, slot = gainOf(it, mode) end
+		if slot then list[#list + 1] = { it = it, gain = gain or 0, slot = slot, inBest = inBest, where = where } end
+	end
+	for s, it in pairs(r.worn or {}) do add(it, "worn") end
+	for _, c in ipairs(r.pool or {}) do add(c.it, "bags") end
+	table.sort(list, function(a, b)
+		if (a.inBest ~= nil) ~= (b.inBest ~= nil) then return a.inBest ~= nil end
+		return a.gain > b.gain
+	end)
+	return list
+end
+
+-- Upgrades: what one more upgrade step on each piece of `mode`'s best set is
+-- worth. Each step is ~profile.upgradeStep item levels; stats and calibrated
+-- effects grow about 1.2% per item level (an estimate, not the game's table).
+function GA.UpgradeOptions(mode)
+	local p, r = GA.Profile(), GA.Result(mode)
+	if not (p and r) then return {} end
+	local step = p.upgradeStep or 3
+	local grow = 1.012 ^ step
+	local out = {}
+	for slot, c in pairs(r.best) do
+		local it = c.it
+		if it.upCur and it.upMax and it.upCur < it.upMax then
+			local up = {}
+			for k, v in pairs(it) do up[k] = v end
+			up.agi, up.wdps = it.agi * grow, it.wdps * grow
+			up.r = {}
+			for s, v in pairs(it.r) do up.r[s] = v * grow end
+			up.flat, up.flatAoe = it.flat * grow, it.flatAoe * grow
+			up.procs = {}
+			for i, e in ipairs(it.procs) do
+				local e2 = {}
+				for k, v in pairs(e) do e2[k] = v end
+				if e2.amount then e2.amount = e2.amount * grow end
+				if e2.others then e2.others = e2.others * grow end
+				up.procs[i] = e2
+			end
+			local set = {}
+			for s, cc in pairs(r.best) do set[s] = cc.it end
+			set[slot] = up
+			local was = scoring
+			scoring = mode
+			local s = scoreSet(set)
+			scoring = was
+			out[#out + 1] = { it = it, slot = slot, gain = s - r.score, pct = (s - r.score) / p.baseDps * 100,
+				steps = it.upMax - it.upCur, track = it.trackName }
+		end
+	end
+	table.sort(out, function(a, b) return a.gain > b.gain end)
+	return out
+end
+
+-- New upgrades since the last look: links in either best set that weren't
+-- there before (not on the first solve after login).
+local seenUpgrades
+newUpgrades = function()
+	local now, fresh = {}, {}
+	for _, mode in ipairs(MODES) do
+		local r = results[mode]
+		for _, s in ipairs(r and r.swaps or {}) do
+			if s.cand.bag then
+				local link = s.cand.it.link
+				now[link] = now[link] or {}
+				now[link][mode] = s
+			end
+		end
+	end
+	if seenUpgrades then
+		for link, modes in pairs(now) do
+			if not seenUpgrades[link] then fresh[#fresh + 1] = { link = link, modes = modes } end
+		end
+	end
+	seenUpgrades = now
+	return fresh
+end
+GA.NewUpgrades = newUpgrades
+
+---------------------------------------------------------------------------
+-- Gems and enchants. Sets are compared as if gems and enchants come along
+-- with the slot (what you'd do: re-gem, re-enchant). Once a set is chosen,
+-- this picks the best gem for every socket and the best enchant for every
+-- slot against that set's own totals (so diminishing returns choose the
+-- stats), and lists what to change. Like Mr. Robot's "+x% with gems".
+---------------------------------------------------------------------------
+local ENCHANT_GROUP = { [5] = 5, [7] = 7, [11] = 11, [12] = 11, [16] = 16, [1] = 1, [3] = 3, [8] = 8 }
+
+-- Value of totals: Agility, secondary ratings (after DR and goals), crit
+-- effectiveness (crits deal X% more), and flat DPS.
+local function critChance()
+	local c = plain(safe(GetCritChance))
+	return type(c) == "number" and c / 100 or 0.3
+end
+local function valueOf(p, w, rr, agi, critEff, flat)
+	local v = agi * w.agility + (flat or 0)
+	for _, s in ipairs(SECONDARY) do v = v + goalAdjust(s, effectivePoints(s, math.max(0, rr[s])), w[s], p) end
+	if critEff and critEff > 0 then
+		local cc = critChance()
+		v = v + p.baseDps * cc * (critEff / 100) / (1 + cc)
+	end
+	return v
+end
+
+-- What a gem/enchant option adds as raw numbers.
+local function optionStats(o)
+	return o.r or {}, o.agi or 0, o.critEff or 0
+end
+
+-- An enchant already gives what the option gives (same stats or effect)?
+local function sameStats(e, o)
+	if (o.agi or 0) > 0 then return math.abs((e.agi or 0) - o.agi) <= 1 end
+	if (o.critEff or 0) > 0 then return (e.critEff or 0) >= o.critEff end
+	for s, v in pairs(o.r or {}) do if math.abs((e.r[s] or 0) - v) > 1 then return false end end
+	return o.r ~= nil and next(o.r) ~= nil
+end
+
+-- The profile's option an existing enchant is (by its name, or same stats).
+local function optionFor(p, slot, e)
+	local g = ENCHANT_GROUP[slot]
+	for _, o in ipairs(g and p.enchants[g] or {}) do
+		if (o.match and e.text and e.text:find(o.match, 1, true)) or sameStats(e, o) then return o end
+	end
+	return nil
+end
+
+local function finish(mode, r, wornSet)
+	local p = GA.Profile()
+	if not (p and p.gems and p.enchants) then return end
+	local w = GA.Weights(mode)
+	-- buffs only: the measured "other" rating minus what worn gems and enchants give
+	local base = {}
+	for _, s in ipairs(SECONDARY) do base[s] = other[s] or 0 end
+	for _, it in pairs(wornSet) do
+		for _, g in ipairs(it.gems or {}) do for s, v in pairs(g.r) do base[s] = base[s] - v end end
+		if it.ench then for s, v in pairs(it.ench.r) do base[s] = base[s] - v end end
+	end
+	local agi0 = 0
+	for _, c in pairs(r.best) do
+		agi0 = agi0 + c.it.agi
+		for _, s in ipairs(SECONDARY) do base[s] = base[s] + c.it.r[s] end
+	end
+	-- current state of this set: its own gems and enchants
+	local function current()
+		local rr, agi, ce, flat = {}, agi0, 0, 0
+		for _, s in ipairs(SECONDARY) do rr[s] = base[s] end
+		local colors, powerful = {}, false
+		for slot, c in pairs(r.best) do
+			for _, g in ipairs(c.it.gems or {}) do
+				for s, v in pairs(g.r) do rr[s] = rr[s] + v end
+				agi = agi + (g.agi or 0)
+				if g.color then colors[g.color] = true end
+				if g.powerful then powerful = true end
+			end
+			local e = c.it.ench
+			if e then
+				-- a known enchant counts as the profile says (its tooltip may only name it)
+				local o = optionFor(p, slot, e)
+				local er, ea, ece = e.r, e.agi or 0, e.critEff or 0
+				if o and next(er) == nil and ea == 0 and ece == 0 then er, ea, ece = o.r or {}, o.agi or 0, o.critEff or 0 end
+				for s, v in pairs(er) do rr[s] = rr[s] + v end
+				agi, ce = agi + ea, ce + ece
+				if o and o.flatShare then flat = flat + o.flatShare * p.baseDps end
+			end
+		end
+		if powerful then
+			local n = 0
+			for _ in pairs(colors) do n = n + 1 end
+			ce = ce + n * (p.diamondCritEffPerColor or 0.15)
+		end
+		return rr, agi, ce, flat
+	end
+	local cr, ca, cce, cflat = current()
+	local nowValue = valueOf(p, w, cr, ca, cce, cflat)
+	-- the plan: start from no gems/enchants, then fill greedily (best gain first)
+	local rr, agi, ce = {}, agi0, 0
+	for _, s in ipairs(SECONDARY) do rr[s] = base[s] end
+	local slots = {} -- { kind = "socket"|"ench", slot, it, index }
+	for slot, c in pairs(r.best) do
+		for i = 1, (c.it.sockets or 0) do slots[#slots + 1] = { kind = "socket", slot = slot, it = c.it, index = i } end
+		local g = ENCHANT_GROUP[slot]
+		if g and p.enchants[g] then slots[#slots + 1] = { kind = "ench", slot = slot, it = c.it, group = g } end
+	end
+	local colors, haveDiamond, powerful = {}, false, false
+	local nSockets = 0
+	for _, s in ipairs(slots) do if s.kind == "socket" then nSockets = nSockets + 1 end end
+	local expectColors = math.min(4, math.max(0, nSockets - 1))
+	local function colorCount() local n = 0 for _ in pairs(colors) do n = n + 1 end return n end
+	local function gainFor(o)
+		local orr, oa, oce = optionStats(o)
+		local trial = {}
+		for _, s in ipairs(SECONDARY) do trial[s] = rr[s] + (orr[s] or 0) end
+		local tce = ce + oce
+		local nc = colorCount()
+		if o.color and powerful and not colors[o.color] then tce = tce + (p.diamondCritEffPerColor or 0.15) end
+		if o.diamond and o.critEffPerColor then tce = tce + o.critEffPerColor * expectColors end -- colors it expects to collect
+		local before = valueOf(p, w, rr, agi, ce)
+		return valueOf(p, w, trial, agi + oa, tce) - before + (o.flatShare or 0) * p.baseDps
+	end
+	local plan = {}
+	local planFlat = 0
+	local open = {}
+	for i, s in ipairs(slots) do open[i] = s end
+	while #open > 0 do
+		local bestI, bestO, bestG = nil, nil, -math.huge
+		for i, s in ipairs(open) do
+			local opts = s.kind == "socket" and p.gems or p.enchants[s.group]
+			for _, o in ipairs(opts) do
+				if not (o.diamond and haveDiamond) then
+					local g = gainFor(o)
+					if g > bestG then bestI, bestO, bestG = i, o, g end
+				end
+			end
+		end
+		if not bestI then break end
+		local s = table.remove(open, bestI)
+		s.pick, s.gain = bestO, bestG
+		plan[#plan + 1] = s
+		local orr, oa, oce = optionStats(bestO)
+		planFlat = planFlat + (bestO.flatShare or 0) * p.baseDps
+		for st, v in pairs(orr) do rr[st] = rr[st] + v end
+		agi, ce = agi + oa, ce + oce
+		if bestO.diamond then
+			haveDiamond = true
+			if bestO.critEffPerColor then powerful = true ce = ce + bestO.critEffPerColor * colorCount() end
+		end
+		if bestO.color and not colors[bestO.color] then
+			colors[bestO.color] = true
+			if powerful then ce = ce + (p.diamondCritEffPerColor or 0.15) end
+		end
+	end
+	local planValue = valueOf(p, w, rr, agi, ce, planFlat)
+	-- to-do: compare the plan with what's there, per item
+	local todo = {}
+	local byItem = {}
+	for _, s in ipairs(plan) do
+		byItem[s.it] = byItem[s.it] or { sockets = {}, ench = nil, slot = s.slot }
+		if s.kind == "socket" then table.insert(byItem[s.it].sockets, s.pick)
+		else byItem[s.it].ench = s.pick end
+	end
+	local function pct(v) return v / p.baseDps * 100 end
+	for it, want in pairs(byItem) do
+		-- gems: keep the ones already matching, change the rest
+		local have = {}
+		for _, g in ipairs(it.gems or {}) do have[#have + 1] = g end
+		local missing = {}
+		for _, o in ipairs(want.sockets) do
+			local found
+			for i, g in ipairs(have) do if g.id == o.id then found = i break end end
+			if found then table.remove(have, found) else missing[#missing + 1] = o end
+		end
+		for i, o in ipairs(missing) do
+			local old = have[i]
+			todo[#todo + 1] = { slot = want.slot, it = it, kind = "gem", from = old and (old.name or "a gem"), to = o.name,
+				text = old and ("re-gem %s to %s"):format(old.name or "a gem", o.name) or ("add %s (empty socket)"):format(o.name) }
+		end
+		-- enchant
+		local o = want.ench
+		if o then
+			local e = it.ench
+			local same = e and ((o.match and e.text and e.text:find(o.match, 1, true)) or sameStats(e, o))
+			if not same then
+				if not o.noDps then
+					todo[#todo + 1] = { slot = want.slot, it = it, kind = "ench", to = o.name,
+						text = e and ("re-enchant to %s (now: %s)"):format(o.name, e.text or "?") or ("enchant: %s"):format(o.name) }
+				elseif not e then
+					todo[#todo + 1] = { slot = want.slot, it = it, kind = "ench", to = o.name, noDps = true,
+						text = ("not enchanted: %s (Avoidance, no damage)"):format(o.name) }
+				end
+			end
+		end
+	end
+	table.sort(todo, function(a, b) return (a.noDps and 1 or 0) < (b.noDps and 1 or 0) end)
+	r.todo = todo
+	r.finishGain = planValue - nowValue
+	r.finishPct = pct(planValue - nowValue)
+end
+GA.Finish = finish
+
+-- To-dos for one item in a mode's best set (tooltips, character sheet).
+function GA.TodoFor(it, mode)
+	local r = results[mode or GA.ViewMode()]
+	local out = {}
+	for _, t in ipairs(r and r.todo or {}) do if t.it == it then out[#out + 1] = t end end
+	return out
+end
+
+---------------------------------------------------------------------------
+-- When to look again: bags or gear changed, spec changed. Lazy: the next
+-- question after that solves again (out of combat), debounced.
+---------------------------------------------------------------------------
+-- The background solve: a coroutine resumed each frame for SLICE_MS.
+local driver = CreateFrame("Frame")
+driver:Hide()
+local function solved()
+	if GA.OnSolved then pcall(GA.OnSolved, results) end
+	if ns.BagWindowRescan then pcall(ns.BagWindowRescan) end
+	if GA.OnRefreshed then pcall(GA.OnRefreshed) end
+	if GA.OnNewUpgrades and next(results) then
+		local fresh = newUpgrades()
+		if #fresh > 0 then pcall(GA.OnNewUpgrades, fresh) end
+	end
+end
+driver:SetScript("OnUpdate", function(self)
+	if not solver then self:Hide() return end
+	if InCombatLockdown() then return end -- wait it out
+	sliceStart = debugprofilestop()
+	local ok, err = coroutine.resume(solver)
+	if not ok then
+		solver = nil
+		scoring = nil
+		self:Hide()
+		geterrorhandler()(err)
+		return
+	end
+	if coroutine.status(solver) == "dead" then
+		solver = nil
+		scoring = nil
+		self:Hide()
+		solved()
+		-- something changed while it ran: go again
+		if dirty then startSolve() end
+	end
+end)
+function startSolve()
+	if solver then return end
+	dirty = false
+	solver = coroutine.create(solveAll)
+	driver:Show()
+end
+
+-- When to look again: once bags and gear have been quiet for 1.5 sec
+-- (equipping a set fires a burst of events; one solve after the last).
+local ev = CreateFrame("Frame")
+for _, e in ipairs({ "BAG_UPDATE_DELAYED", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_SPECIALIZATION_CHANGED",
+	"PLAYER_LEVEL_UP", "PLAYER_ENTERING_WORLD" }) do
+	pcall(ev.RegisterEvent, ev, e)
+end
+local lastEvent, waiting = 0, false
+local function settle()
+	if GetTime() - lastEvent < 1.4 then C_Timer.After(1.5 - (GetTime() - lastEvent), settle) return end
+	waiting = false
+	if InCombatLockdown() then return end -- the next question after the fight starts it
+	startSolve()
+end
+ev:SetScript("OnEvent", function(_, event)
+	if event == "PLAYER_SPECIALIZATION_CHANGED" or event == "PLAYER_LEVEL_UP" then wipe(items) wipe(weightCache) end
+	dirty = true
+	lastEvent = GetTime()
+	if waiting then return end
+	waiting = true
+	C_Timer.After(1.5, settle)
+end)
+
+function GA.Invalidate(full)
+	if full then wipe(items) end
+	wipe(weightCache)
+	dirty = true
+end
+function GA.DB() return db() end

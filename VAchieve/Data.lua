@@ -288,9 +288,13 @@ local PEARL, FEATHER, BONE = 276117, 276126, 276124
 add{id="ci_mix_unlock", stop="coiled", kind="gated", name="Unlock Ofi's cauldron", tldr="Loot a Handful of Esoteric Ingredients, turn in 'Esoteric Ingredients' to Ofi the Sly.",
     note="Needs the Coiled Isle campaign done. Ofi patrols around her hut; also tell her about the big cauldron at Tokka's Landing.",
     pts={{C, 57.42, 48.69}}, q=97026, route=false}
-add{id="ci_mix_farm", stop="coiled", kind="grind", name="Mix Master ingredients", tldr="Open small treasures: Canopic Jars (Knucklebone), Singing Shells (Pearl), Venom-Clotted Baubles (Feather).",
-    note="For all 8 missing offerings you need 9 Clouded Blood-Pearls, 7 Serpent's Feathers, 8 Ancient Knucklebones. All three are on the auction house too.",
-    ach="Mysterious Mix Master", route=false}
+-- Routed only while your bags can't cover the offerings you still miss; the
+-- text says exactly how many of each are short (see ns:MixPlan below).
+local mixFarm = {id="ci_mix_farm", stop="coiled", kind="grind", name="Mix Master ingredients", tldr="Open small treasures: Canopic Jars (Knucklebone), Singing Shells (Pearl), Venom-Clotted Baubles (Feather).",
+    note="Fly around the Coiled Isle and open the small treasures: Cracked Canopic Jars (Ancient Knucklebone), Singing Shells (Clouded Blood-Pearl), Venom-Clotted Baubles (Serpent's Feather). All three are on the auction house too.",
+    pts={{C, 57.3, 48.6, "Open small treasures anywhere on the isle, then come back to Ofi."}},
+    ach="Mysterious Mix Master", after=97026, afterName="'Esoteric Ingredients'"}
+add(mixFarm)
 local mixes = {
     {"Choleric",    {Pearl = 3}},
     {"Virulent",    {Pearl = 2, Feather = 1}},
@@ -320,7 +324,63 @@ for _, m in ipairs(mixes) do
         pts={
             {C, 57.42, 48.69, "Ofi the Sly: accept Mixing Mysteries, offer " .. recipe .. "."},
             {C, 57.44, 48.71, "Click the Mysterious Offering at the cauldron, loot it, turn in Mixing Mysteries."},
-        }, ach="Mysterious Mix Master", crit=m[1] .. " Offering", need=need}
+        }, ach="Mysterious Mix Master", crit=m[1] .. " Offering", need=need, mix=true, after=97026, afterName="'Esoteric Ingredients'"}
+end
+local mixTasks = {}
+for _, t in ipairs(T) do if t.mix then mixTasks[#mixTasks + 1] = t end end
+
+-- Shares the ingredients you carry between the offerings you still miss, so
+-- only the ones your bags can actually cover are routed (two recipes that both
+-- want your last 2 pearls don't both show), and works out what is short.
+local plan, planAt = nil, -1
+function ns:MixPlan()
+    local now = GetTime()
+    if plan and now - planAt < 1 then return plan end
+    local stock = {}
+    for k, id in pairs(ITEM) do stock[id] = ns.itemCount(id) end
+    local missing = {}
+    for _, t in ipairs(mixTasks) do
+        if not self:IsDone(t) then missing[#missing + 1] = t end
+    end
+    -- recipes that lean on what you have most of go first
+    local function score(t)
+        local s = 0
+        for id, n in pairs(t.need) do s = s + n / (stock[id] + 1) end
+        return s
+    end
+    table.sort(missing, function(a, b) return score(a) < score(b) end)
+    local left, can, short = {}, {}, {}
+    for id, n in pairs(stock) do left[id] = n end
+    for _, t in ipairs(missing) do
+        local ok = true
+        for id, n in pairs(t.need) do if left[id] < n then ok = false end end
+        if ok then
+            for id, n in pairs(t.need) do left[id] = left[id] - n end
+            can[t.id] = true
+        else
+            for id, n in pairs(t.need) do
+                local use = math.min(left[id], n)
+                left[id] = left[id] - use
+                short[id] = (short[id] or 0) + (n - use)
+            end
+        end
+    end
+    local parts = {}
+    for _, k in ipairs({"Pearl", "Feather", "Bone"}) do
+        local n = short[ITEM[k]]
+        if n and n > 0 then parts[#parts + 1] = n .. " " .. LABEL[k] .. (n > 1 and "s" or "") end
+    end
+    plan = {can = can, missing = #missing, short = parts}
+    planAt = now
+    return plan
+end
+function ns:MixReady(t) return self:MixPlan().can[t.id] or false end
+-- the farm step: routed while something is short, and says what
+mixFarm.gate = function(self)
+    local p = self:MixPlan()
+    if #p.short == 0 then return false end
+    mixFarm.tldr = "Still short for " .. p.missing .. " offering" .. (p.missing > 1 and "s" or "") .. ": " .. table.concat(p.short, ", ") .. "."
+    return true
 end
 
 -- Captain Tokka's Crew: reach Bloodsworn Crew (8,400 rep) with Captain Tokka.

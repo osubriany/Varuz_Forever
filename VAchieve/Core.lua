@@ -548,6 +548,7 @@ end
 ns.itemCount = itemCount
 
 function ns:HasItems(t)
+    if t.mix and self.MixReady then return self:MixReady(t) end
     if not t.need then return true end
     for id, n in pairs(t.need) do
         if itemCount(id) < n then return false end
@@ -562,6 +563,7 @@ function ns:TaskState(t)
     if self:IsSnoozed(t) then return "snoozed" end
     if not t.pts then return "nopos" end
     if not self:AfterOK(t) or not self:FriendOK(t) then return "locked" end
+    if t.gate and not t.gate(self, t) then return "waiting" end
     local av = self:Available(t)
     if av == false then return "waiting" end
     if t.need and not self:HasItems(t) then return "locked" end

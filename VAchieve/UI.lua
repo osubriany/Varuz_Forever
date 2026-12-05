@@ -440,7 +440,7 @@ function UI:CreateHeader()
 
     local title = Font(h, 15, C.text, nil, ns.FONT)
     title:SetPoint("LEFT", icon, "RIGHT", 8, 0)
-    title:SetText("|cff40c8f0Z|rAchieve")
+    title:SetText("|cff40c8f0V|rAchieve")
 
     -- scope selector
     local scope = CreateFrame("Button", nil, h)

@@ -33,7 +33,19 @@ ChatLook.lua
 MinimapLook.lua
 MinimapButtons.lua
 
+# Quest list (from Zyde)
+QuestTracker.lua
+Rares.lua
+QuestMobKey.lua
+FlightTimer.lua
+
 # Bags (phase 5, brought forward)
+# GearAdvisor (retail; Beast Mastery Hunter first)
+GearAdvisor\Profiles.lua
+GearAdvisor\Core.lua
+GearAdvisor\Window.lua
+GearAdvisor\Hooks.lua
+BagLearn.lua
 BagWindow.lua
 
 # Phase 2: frames

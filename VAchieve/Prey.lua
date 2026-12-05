@@ -263,7 +263,7 @@ function Prey:Create()
 
     local title = Font(f, 14, C.text)
     title:SetPoint("TOPLEFT", 10, -10)
-    title:SetText("|cff40c8f0Z|rAchieve  |cff9aa1adHunt Table|r")
+    title:SetText("|cff40c8f0V|rAchieve  |cff9aa1adHunt Table|r")
 
     local close = CreateFrame("Button", nil, f)
     close:SetSize(20, 20)

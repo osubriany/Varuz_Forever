@@ -433,6 +433,17 @@ local WUE_TEXT = {}
 for _, s in ipairs({ ITEM_ACCOUNTBOUND_UNTIL_EQUIP, ITEM_BIND_TO_ACCOUNT_UNTIL_EQUIP, "Warbound until equipped" }) do
 	if type(s) == "string" then WUE_TEXT[s] = true end
 end
+-- Collections: "You haven't collected this appearance" and "Already known".
+-- (one table: the main chunk is near Lua's 200-local limit)
+local COLLECT = {
+	newLook = TRANSMOGRIFY_TOOLTIP_APPEARANCE_UNKNOWN or "You haven't collected this appearance",
+	known = ITEM_SPELL_KNOWN or "Already known",
+	-- "Equipment Sets: %s": part of a saved set, never marked Sell
+	inSet = "^" .. (EQUIPMENT_SETS or "Equipment Sets: %s"):gsub("%%s.*", ""),
+}
+-- "Upgrade Level: Hero 2/6" -> Hero (the gear track).
+COLLECT.track = (ITEM_UPGRADE_TOOLTIP_FORMAT_STRING or "Upgrade Level: %s %d/%d")
+	:gsub("[%^%$%(%)%.%[%]%*%+%-%?]", "%%%0"):gsub("%%s", "(.-)"):gsub("%%d", "%%d+")
 -- "<Made by %s>" on crafted gear, as a pattern.
 local CRAFTED_PATTERN = (ITEM_CREATED_BY or "<Made by %s>"):gsub("[%^%$%(%)%.%[%]%*%+%-%?]", "%%%0"):gsub("%%s", ".+")
 
@@ -468,6 +479,11 @@ function scan(bag, slot, info)
 				if text == STARTS_TEXT then c.starts = true end
 				if WUE_TEXT[text] then c.wue = true end
 				if text:find(CRAFTED_PATTERN) then c.crafted = true end
+				if text == COLLECT.newLook then c.newLook = true end
+				if text == COLLECT.known then c.known = true end
+				if text:find(COLLECT.inSet) then c.inSet = true end
+				local track = text:match(COLLECT.track)
+				if track then c.track = track end
 				if col and type(col.r) == "number" and not ns.isSecret(col.r)
 					and col.r > 0.95 and col.g < 0.2 and col.b < 0.2 then
 					c.red = true
@@ -493,6 +509,7 @@ function scan(bag, slot, info)
 	local cls = (not ns.isSecret(classID) and type(classID) == "number") and classID or nil
 	if req and req > 1 and (cls == 2 or (cls == 4 and loc ~= "")) then c.req = req end
 	c.upgrade = ns.BagItemUpgrade and ns.BagItemUpgrade(bag, slot, info.hyperlink) or nil
+	c.learn = ns.BagLearnMark and ns.BagLearnMark(info.itemID, info.hyperlink, c) or nil
 	scanCache[key] = c
 	return c
 end
@@ -599,7 +616,24 @@ local function setMarks(b, info)
 			end
 		end
 	end
-	if toyMark == "learn" then
+	-- Housing decor you can click to add to your collection: Learn, as with toys.
+	if not toyMark and type(id) == "number" and not ns.isSecret(id) and getSpell then
+		local classID = select(6, ns.safe(getInstant, id))
+		if classID == ((Enum and Enum.ItemClass and Enum.ItemClass.Housing) or 20) then
+			local spell = ns.safe(getSpell, id)
+			if spell ~= nil and not ns.isSecret(spell) then toyMark = "learn" end
+		end
+	end
+	if not toyMark and c.learn then toyMark = c.learn end
+	-- A lower-track copy of gear you also have at a higher item level: Sell.
+	local sellDup = not toyMark and c.sells and info.isBound and ns.BagLowerCopy and ns.BagLowerCopy(info.itemID, info.hyperlink, c)
+	if sellDup then
+		toyMark = "sell"
+		m.coin:SetShown(not m.arrow:IsShown() and not m.ah:IsShown())
+	end
+	if toyMark == "sell" then
+		m.toy:SetText("Sell") m.toy:SetTextColor(1, 0.82, 0) m.toy:Show()
+	elseif toyMark == "learn" then
 		m.toy:SetText("Learn") m.toy:SetTextColor(0.3, 1, 0.4) m.toy:Show()
 	elseif toyMark == "delete" then
 		m.toy:SetText("Delete") m.toy:SetTextColor(1, 0.35, 0.35) m.toy:Show()
@@ -902,7 +936,7 @@ local function usageLabel(free, slots)
 	if slots > 0 then
 		local used = math.max(0, slots - free)
 		if used >= slots then return used .. "/" .. slots .. " FULL" end
-		return used .. "/" .. slots
+		return used .. "/" .. slots .. "  (" .. (slots - used) .. " free)"
 	end
 	if free <= 0 then return "full" end
 	return free .. " free"
@@ -1912,37 +1946,72 @@ altWatch:SetScript("OnUpdate", function()
 end)
 
 -- Right-click a group's name at a banker: every item under it moves across
--- (bags to the bank side shown, or bank to bags). One every 0.2 s, since an
--- item is locked while it moves.
+-- (bags to the bank side shown, or bank to bags). The game's own deposit does
+-- the move (UseContainerItem with the bank type, as Blizzard's bank right-click
+-- does), so the server picks the slot. Picking up and placing by hand worked
+-- for one item, but a run of them came back: each was placed while the last
+-- was still pending. The next item waits until the last one has settled.
 function View:MoveGroup(list, name)
-	if not bankVisit() or InCombatLockdown() then return end
+	if not bankVisit() or InCombatLockdown() or self.moving then return end
+	local use = C_Container and C_Container.UseContainerItem
+	if not use then return end
 	local q = {}
 	for _, e in ipairs(list or {}) do
 		for _, s in ipairs(e.slots or { { bag = e.bag, slot = e.slot } }) do
-			if type(s.bag) == "number" and type(s.slot) == "number" then q[#q + 1] = s end
+			if type(s.bag) == "number" and type(s.slot) == "number" then
+				local info = C_Container.GetContainerItemInfo(s.bag, s.slot)
+				if type(info) == "table" and not ns.isSecret(info.itemID) then
+					q[#q + 1] = { bag = s.bag, slot = s.slot, id = info.itemID }
+				end
+			end
 		end
 	end
 	if #q == 0 then return end
-	local i, moved, stuck = 0, 0, 0
-	local function step()
-		if not bankVisit() or InCombatLockdown() then return end
-		i = i + 1
-		local s = q[i]
-		if not s or stuck >= 2 then
-			print(P .. "moved " .. moved .. " from " .. name .. (s and " (no room left)" or ""))
-			return
-		end
+	local view, bankType = self, Side.type()
+	local function holds(s)
 		local info = C_Container.GetContainerItemInfo(s.bag, s.slot)
-		if type(info) == "table" and not ns.isSecret(info.itemID) then
-			transferAtBank({ bagID = s.bag, GetID = function() return s.slot end })
-			local after = C_Container.GetContainerItemInfo(s.bag, s.slot)
-			if type(after) == "table" and after.itemID == info.itemID and after.stackCount == info.stackCount and not after.isLocked then
-				stuck = stuck + 1
-			else
-				moved, stuck = moved + 1, 0
+		if type(info) ~= "table" or ns.isSecret(info.itemID) then return false, false end
+		return info.itemID == s.id, not ns.isSecret(info.isLocked) and info.isLocked or false
+	end
+	local blocked = false
+	local watch = CreateFrame("Frame")
+	watch:RegisterEvent("ADDON_ACTION_BLOCKED")
+	watch:SetScript("OnEvent", function() blocked = true end)
+	local function finish()
+		watch:UnregisterAllEvents()
+		view.moving = nil
+		-- Count after the server has had its say: a move it undid is not a move.
+		C_Timer.After(1, function()
+			local moved = 0
+			for _, s in ipairs(q) do
+				if s.sent and not holds(s) then moved = moved + 1 end
+			end
+			local where = bankType == (Enum.BankType and Enum.BankType.Account) and "the Warband bank" or "the bank"
+			print(P .. "moved " .. moved .. " of " .. #q .. " from " .. name .. (moved < #q and (blocked and " (the game blocked it)" or " (no room, or they can't go to " .. where .. ")") or ""))
+		end)
+	end
+	view.moving = true
+	local i, waited = 0, 0
+	local function step()
+		if not bankVisit() or InCombatLockdown() or blocked then finish() return end
+		local last = q[i]
+		if last and last.sent then
+			local still, locked = holds(last)
+			if locked and waited < 15 then
+				waited = waited + 1
+				C_Timer.After(0.1, step)
+				return
 			end
 		end
-		C_Timer.After(0.2, step)
+		waited = 0
+		i = i + 1
+		local s = q[i]
+		if not s then finish() return end
+		if holds(s) then
+			if isBankBag(s.bag) then use(s.bag, s.slot) else use(s.bag, s.slot, nil, bankType) end
+			s.sent = true
+		end
+		C_Timer.After(0.15, step)
 	end
 	step()
 end
@@ -2218,30 +2287,7 @@ function View:Layout()
 			end
 		end
 	else
-	-- Categorized bags have no per-bag heading. A short line still names the
-	-- backpack and each equipped bag, with used/capacity beside it.
-	if self.stackKey == "bags" then
-		local x, placed = 0, false
-		for _, bag in ipairs(self.bags()) do
-			if numSlots(bag) > 0 and not isKeyring(bag) and (bag == 0 or isEquippedBag(bag)) then
-				labelUsed = labelUsed + 1
-				local l = self:Label(labelUsed)
-				l:SetText(bagCountLabel(bag))
-				local w = math.max(40, math.ceil(l:GetStringWidth() or 0) + 14)
-				if x > 0 and x + w > INNER_W then
-					x = 0
-					y = y + LABEL_H
-				end
-				l:ClearAllPoints()
-				l:SetPoint("TOPLEFT", content, "TOPLEFT", x, -y)
-				l:SetWidth(math.min(w, INNER_W))
-				l:Show()
-				x = x + w
-				placed = true
-			end
-		end
-		if placed then y = y + LABEL_H + 6 end
-	end
+	-- (The title has the total free slots; no per-bag line above the sections.)
 	for _, sec in ipairs(SECTIONS) do
 		local groups = data[sec]
 		local order = groupOrder(sec, groups)
@@ -4540,7 +4586,7 @@ local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "BAG_UPDATE", "BAG_UPDATE_DELAYED", "ITEM_LOCK_CHANGED",
 	"BAG_UPDATE_COOLDOWN", "PLAYER_REGEN_ENABLED", "PLAYER_MONEY", "GET_ITEM_INFO_RECEIVED", "QUEST_LOG_UPDATE",
 	"BAG_CONTAINER_UPDATE", "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED", "PLAYER_EQUIPMENT_CHANGED",
-	"LEARNED_SPELL_IN_TAB", "NEW_RECIPE_LEARNED", "MERCHANT_SHOW", "MERCHANT_CLOSED",
+	"LEARNED_SPELL_IN_TAB", "NEW_RECIPE_LEARNED", "TRANSMOG_COLLECTION_UPDATED", "NEW_MOUNT_ADDED", "NEW_PET_ADDED", "NEW_TOY_ADDED", "MERCHANT_SHOW", "MERCHANT_CLOSED",
 	"BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED", "PLAYERBANKBAGSLOTS_CHANGED", "BANK_TABS_CHANGED", "PLAYER_MONEY", "CURSOR_CHANGED",
 	"AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED",
 	"MAIL_SHOW", "MAIL_CLOSED", "TRADE_SHOW", "TRADE_CLOSED" }) do
@@ -4576,6 +4622,9 @@ local function allChanged()
 		end
 	end
 end
+
+-- GearAdvisor finished a new best set: read the marks again.
+ns.BagWindowRescan = function() wipe(scanCache) allChanged() end
 
 -- The bags were left unsorted while one of those windows was open. Sort once
 -- when the last of them closes. A window that is still open keeps the hold.
@@ -4675,7 +4724,8 @@ ev:SetScript("OnEvent", function(_, event, isLogin, isReload)
 		return
 	end
 	if event == "PLAYER_LEVEL_UP" or event == "SKILL_LINES_CHANGED" or event == "PLAYER_EQUIPMENT_CHANGED"
-		or event == "LEARNED_SPELL_IN_TAB" or event == "NEW_RECIPE_LEARNED" then
+		or event == "LEARNED_SPELL_IN_TAB" or event == "NEW_RECIPE_LEARNED" or event == "TRANSMOG_COLLECTION_UPDATED"
+		or event == "NEW_MOUNT_ADDED" or event == "NEW_PET_ADDED" or event == "NEW_TOY_ADDED" then
 		-- What you can use, and what's an upgrade, may have changed: read the tooltips again.
 		wipe(scanCache)
 		wipe(beginsCache)
@@ -4688,7 +4738,11 @@ ev:SetScript("OnEvent", function(_, event, isLogin, isReload)
 		if ns.isSecret(itemID) or not waitingIds[itemID] then return end
 		waitingIds[itemID] = nil
 		if success == false then return end
-		allChanged()
+		-- A bank open loads 100+ items in one frame. Each used to repaint the
+		-- bags on its own (a 6 MB, 130-300 ms hitch); now they share one pass.
+		if ev.infoPending then return end
+		ev.infoPending = true
+		C_Timer.After(0.3, function() ev.infoPending = false allChanged() end)
 		return
 	end
 	if event == "PLAYER_MONEY" then

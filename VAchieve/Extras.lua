@@ -344,7 +344,8 @@ function X:HookAchievementUI()
         if X.lastAch then X:RouteAchievement(X.lastAch)
         else ns:Print("Alt-click an achievement (or click one, then this button) to route it.") end
     end, "primary")
-    b:SetPoint("TOPRIGHT", AchievementFrame, "BOTTOMRIGHT", -6, -2)
+    -- below the bottom tab row (Achievements / Guild / Statistics ...), not on it
+    b:SetPoint("TOPRIGHT", AchievementFrame, "BOTTOMRIGHT", -6, -36)
     b:SetFrameStrata("HIGH")
     self.achButton = b
 end
@@ -844,7 +845,7 @@ function X:CreateMinimapButton()
     end)
     b:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:AddLine("|cff40c8f0Z|rAchieve")
+        GameTooltip:AddLine("|cff40c8f0V|rAchieve")
         local t, p = ns:Current()
         if t then
             GameTooltip:AddLine(p and p[4] or t.tldr, 1, 0.82, 0.3, true)

@@ -123,11 +123,12 @@ local FEATURES = {
 	{ key = "unitFrames", short = "flat health boxes", label = "Unit frames", desc = "Flat player, target, party and raid frames with buffs and debuffs, power on party frames, raid markers and role icons. In combat your portrait flashes red and the combat swords show. Shift-drag a frame to move it", reload = true },
 	{ key = "targetTarget", short = "small frame by target", label = "Target of target", desc = "A small frame beside the target frame showing who your target is targeting (with the Varuz unit frames on). Shift-drag it to move it" },
 	{ key = "unitAuras", short = "icons on your frames", label = "Unit frame buffs / debuffs", desc = "Buff and debuff icons with time left on the Varuz unit frames: the target's debuffs (yours first) and buffs, your debuffs and buffs, and your pet's" },
-	{ key = "plates", short = "flat enemy nameplates", label = "Nameplates", desc = "Flat enemy nameplates in the unit frames' style: full name above, level badge (elite +, rare dragon, boss skull), cast bar (orange = interruptible) with who it is aimed at (YOU in red), enemy players in their class colour, your debuffs with time left, and an aggro warning (AGGRO on mobs attacking you, LOOSE when you tank and a mob isn't on you). In instances the game hides some of this from addons (threat, debuff times). Friendly nameplates keep the game's look. Off while Plater is loaded", conflict = "Plater", reload = true },
+	{ key = "plates", short = "flat enemy nameplates", label = "Nameplates", desc = "Flat enemy nameplates in the unit frames' style, coloured by what the mob is: bosses blue, high priority (mini-bosses, a level above you) purple, elite casters magenta, other elites cyan, non-elites gray, and mobs you need for a quest orange. Out in the world your threat colours them during a fight; in dungeons the type colour stays. Full name above, level badge, raid marker, your debuffs with time left, and an aggro warning (AGGRO / LOOSE). Cast bars: channels blue, casts yellow, important casts orange-red with a white glow, uninterruptible dark gray, and a green border while your interrupt is ready, with who it is aimed at (YOU in red). Friendly nameplates keep the game's look. Off while Plater is loaded", conflict = "Plater", reload = true },
 	{ key = "comboPoints", short = "pips on your target", label = "Combo points on nameplate", desc = "Rogues and druids in cat form: a row of pips above your target's nameplate, one per combo point, gold to red, all red when full (with Varuz nameplates on)" },
 	{ key = "xp", short = "compact XP display", label = "XP readout", desc = "Small draggable XP % with rested XP, time to level and tooltip (replaces the XP bar). Hidden at max level", reload = true },
 	{ key = "restedWatch", short = "full rested alerts", label = "Rested XP watch", desc = "Remembers each character's rested XP and whether it logged out resting. At login: a note when this character's rested XP is full, and which of your other characters should be full by now. /varuz rested lists them all" },
 	{ key = "infoBar", short = "location, gold, bags", label = "Info bar", desc = "One line you can drag: where you are, gold, bag space and gear durability. Travel opens a second line with steps, yards swum, yards mounted, and jumps (kept for this character). Mining and Herbalism, once learned, open a count of each ore or herb in your bags. Ctrl+click a line to paste it into chat" },
+	{ key = "questTracker", short = "ready first, by level", label = "Quest list", desc = "Replaces the game's objective tracker with Zyde's list (the game's tracker only shows dungeon, delve and scenario objectives while this is on): quests ready to turn in, then this zone, then other zones folded away. The mark on each heading cycles that list: nearest, highest level, lowest level. Finished objective lines are hidden, each quest has a level badge, and it dims in a fight. Click a quest to follow it, right-click to open it, shift-click to link it. World quests and bonus objectives you're in (and world quests you watch) get their own group on top with progress and time left. Quest items get a click button beside the quest, timed quests show the time left, and a finished auto-complete quest completes with a click. Scenarios, achievements and professions stay in the game's tracker, which sits just below this list. Off while Kaliel's Tracker is loaded", conflict = "!KalielsTracker", reload = true },
 	{ key = "hideBars", short = "cleaner action bars", label = "Hide Blizzard bar art", desc = "Hides the action bar art and the bag bar", reload = true },
 	{ key = "hideMicroMenu", short = "game menu buttons", label = "Hide micro menu", desc = "Hides the row of small game menu buttons (character, spellbook, talents, quest log...). Their keybinds still work", reload = true, defaultOff = true },
 	{ key = "barTidy", short = "short keys, no empty slots", label = "Tidy action bars", desc = "Short keybind labels on action buttons (a-1 becomes A1, Mouse Button 4 becomes M4) and empty slots hidden - they show again while you drag a spell or item" },
@@ -151,8 +152,11 @@ local FEATURES = {
 	{ key = "mapNotes", short = "alt-click to mark", label = "Map markers", desc = "Your own named markers on the world map, kept between sessions. Alt-click the map to drop one and name it, alt-click a marker to remove it, right-click to rename it" },
 	{ key = "mapShare", short = "markers from the guild", label = "Guild markers", desc = "Every 15 minutes your map markers go out on the guild addon channel. Other people's markers are added to your map. Off: yours are not sent and theirs are not added" },
 	{ key = "flight", short = "skip flight chat", label = "Flight master shortcut", desc = "Flight masters open the map directly (hold Shift to talk)" },
+	{ key = "flightTimer", short = "time left on flights", label = "Flight timer", desc = "On a flight: a panel near the middle of the screen with where you're going, the time left and a progress bar (drag it to move it; /varuz flighttimer reset puts it back). The flight map's tooltips show each flight's time. Retail has no published times here, so each route is timed on your first flight and known from then on" },
+	{ key = "rares", short = "flash + sound", label = "Rare announcer", desc = "When a rare or rare elite shows up (on a nameplate, as your target or mouseover, or on the minimap), its name flashes on screen, a line goes to chat and a sound plays. Each rare is announced once per 5 minutes. Rares you've just seen come first for the quest mob target key" },
+	{ key = "questMobKey", short = "a key targets them", label = "Quest mob target key", desc = "A key targets the nearest enemy you still need for a quest objective, or a rare you've just seen (Keybindings > Varuz Forever: Target nearest quest mob or rare; Shift-T on first login if it was free). It reads the nameplates near you, so enemy nameplates must be on. The list is rebuilt out of a fight only" },
 	{ key = "tracking", short = "re-enable after death", label = "Keep tracking after death", desc = "Turns Find Minerals, Find Herbs... back on after you die" },
-	{ key = "fishing", short = "one-key fishing", label = "One Button Fishing", desc = "Same key casts and reels in (set the key in Keybindings > Varuz Forever)" },
+	{ key = "fishing", short = "one-key fishing", label = "One Button Fishing", desc = "Same key casts and reels in (set the key in Keybindings > Varuz Forever; a Better Fishing key carries over). While the line is out the splash is louder: music, ambience and pet sounds go quiet, effects go to full, and the bobber can be reeled from further away. Off while Better Fishing is loaded", conflict = "BetterFishing" },
 	{ key = "mounts", short = "random favorite mount", label = "Favorite mounts", desc = "A key summons a random mount from the ones you tick with Choose. Tick none and it uses every mount you know. Set the key in Keybindings > Varuz Forever: Random favorite mount" },
 	-- Achievements
 	{ key = "vachieve", short = "step-by-step achievement route", label = "VAchieve", desc = "Routes your missing Midnight achievements in the fastest order from where you stand: a step list, a waypoint arrow, the Week and Progress tabs, tooltip hints on what you still need, and the Hunt Table helper. /va opens it, /va help lists the rest. This was the ZAchieve addon: its saved routes come over the first time", reload = true },
@@ -190,6 +194,7 @@ ns.ADDONS = {
 	{ name = "Plater", title = "Plater", used = "While Plater is loaded, Varuz nameplates stay off.", plain = true },
 	{ name = "Baganator", title = "Baganator", used = "While Baganator is loaded, the Varuz bag window stays off.", plain = true },
 	{ name = "SexyMap", title = "SexyMap", used = "While SexyMap is loaded, the Varuz minimap look stays off.", plain = true },
+	{ name = "!KalielsTracker", title = "Kaliel's Tracker", used = "While Kaliel's Tracker is loaded, the Varuz quest list stays off.", plain = true },
 	{ name = "DialogKey_Numy", title = "DialogKey", used = "While DialogKey is loaded, Varuz number keys for NPC options stay off.", plain = true },
 }
 
@@ -333,6 +338,41 @@ fishButton:SetAttribute("macrotext", "")
 local fishOwner = CreateFrame("Frame") -- owns the temporary override bindings
 local fishing = false
 local savedSoftInteract
+-- While the line is out: hear the splash (as Better Fishing does), and reach
+-- the bobber from further off. Old values come back when the cast ends.
+local FISH_CVARS = {
+	Sound_EnableAllSound = 1, Sound_EnableSFX = 1, Sound_SFXVolume = 1, Sound_MasterVolume = 1,
+	Sound_EnableSoundWhenGameIsInBG = 1, Sound_MusicVolume = 0, Sound_EnableAmbience = 0, Sound_EnablePetSounds = 0,
+	SoftTargetInteractArc = 2, SoftTargetInteractRange = 60,
+}
+local savedCVars
+
+-- Better Fishing's key carries over: remembered while it is loaded, bound
+-- to this button once it is gone and nothing else holds that key.
+local function adoptBetterFishingKeys()
+	if InCombatLockdown() then return end
+	VaruzForeverDB = VaruzForeverDB or {}
+	if ns.addonOn and ns.addonOn("BetterFishing") then
+		local keys = { GetBindingKey("BETTERFISHINGKEY") }
+		if #keys > 0 then VaruzForeverDB.betterFishingKeys = keys end
+		return
+	end
+	local keys = VaruzForeverDB.betterFishingKeys
+	if not keys or GetBindingKey(FISH_BINDING) then return end
+	local done = false
+	for _, key in ipairs(keys) do
+		local action = GetBindingAction(key)
+		if action == "" or action == "BETTERFISHINGKEY" then
+			SetBinding(key, FISH_BINDING)
+			done = true
+		end
+	end
+	if done then
+		SaveBindings(GetCurrentBindingSet())
+		print("|cff40c8f0Varuz Forever|r: One Button Fishing now uses your Better Fishing key (" .. table.concat(keys, ", ") .. ").")
+	end
+	VaruzForeverDB.betterFishingKeys = nil
+end
 
 local function setupFishButton()
 	if InCombatLockdown() then return end
@@ -361,6 +401,11 @@ local function startReelMode()
 	for _, key in ipairs({ GetBindingKey(FISH_BINDING) }) do
 		SetOverrideBinding(fishOwner, true, key, "INTERACTTARGET")
 	end
+	savedCVars = {}
+	for name, value in pairs(FISH_CVARS) do
+		savedCVars[name] = GetCVar(name)
+		setCVar(name, value)
+	end
 end
 
 local function stopReelMode()
@@ -371,6 +416,12 @@ local function stopReelMode()
 		setCVar("SoftTargetInteract", savedSoftInteract)
 		savedSoftInteract = nil
 	end
+	if savedCVars then
+		for name, value in pairs(savedCVars) do
+			if value ~= nil then setCVar(name, value) end
+		end
+		savedCVars = nil
+	end
 end
 
 local fishEvents = CreateFrame("Frame")
@@ -380,7 +431,13 @@ fishEvents:RegisterEvent("PLAYER_REGEN_DISABLED")
 fishEvents:RegisterEvent("PLAYER_REGEN_ENABLED")
 fishEvents:RegisterEvent("PLAYER_LOGIN")
 fishEvents:RegisterEvent("CVAR_UPDATE")
+fishEvents:RegisterEvent("PLAYER_LOGOUT")
 fishEvents:SetScript("OnEvent", function(_, event, _, _, spellID)
+	if event == "PLAYER_LOGOUT" then
+		stopReelMode() -- never leave the music off
+		return
+	end
+	if event == "PLAYER_LOGIN" then adoptBetterFishingKeys() end
 	if event == "UNIT_SPELLCAST_CHANNEL_START" then
 		if isFishingChannel(spellID) then startReelMode() end
 	elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" then
@@ -568,6 +625,7 @@ local CATEGORIES = {
 		{ "plates", children = { "comboPoints" } },
 		{ "xp", children = { "restedWatch" } },
 		"infoBar",
+		{ "questTracker", children = {}, choosers = { "questFont" } },
 		{ group = "Action bars", children = { "hideBars", "hideMicroMenu", "barTidy" } },
 		{ group = "Chat", children = { "chatSkin", "chatShort", "chatWhisper" } },
 		{ "minimap", children = {}, choosers = { "minimapLook" } },
@@ -582,7 +640,7 @@ local CATEGORIES = {
 		"markerWheel", "guildRoster",
 	} },
 	{ "Travel", {
-		"mapNotes", "mapShare", "flight", "tracking", "fishing", "npcKeys",
+		"mapNotes", "mapShare", "flight", "flightTimer", "tracking", "fishing", "npcKeys", "rares", "questMobKey",
 		{ "mounts", children = {}, button = { label = "Choose", click = function() if ns.Mounts then ns.Mounts.Toggle() end end } },
 	} },
 	{ "Achievements", {
@@ -618,6 +676,20 @@ local function stackChooser(dbKey, label, what)
 end
 
 local CHOOSERS = {
+	questFont = {
+		label = "Text size", parent = "questTracker", width = 90,
+		desc = "How big the quest list's text is (13 is the game's size). The list grows with it.",
+		options = function()
+			local out = {}
+			for _, n in ipairs({ 11, 12, 13, 14, 15, 16, 18, 20 }) do
+				out[#out + 1] = { key = n, label = tostring(n) .. (n == 13 and " (normal)" or "") }
+			end
+			return out
+		end,
+		get = function() return ns.QuestTracker and ns.QuestTracker.GetFontSize() or 13 end,
+		set = function(k) if ns.QuestTracker then ns.QuestTracker.SetFontSize(k) end end,
+		changed = function() return false end,
+	},
 	frameStyle = {
 		label = "Style", parent = "unitFrames",
 		desc = "How the player, target and party frames look. Takes a reload.",
@@ -1046,6 +1118,10 @@ ns.VaruzCommands = {
 	{ cmd = "/varuz bossdebug", about = "Target a mob: what the game tells addons about it." },
 	{ cmd = "/varuz markdebug", about = "What the game says about your target's raid marker." },
 	{ cmd = "/varuz wheeldebug", about = "Whether the marker wheel's macro lines ran." },
+	{ cmd = "/varuz gear [aoe | st | equip [st|aoe] | auto on|off | loadout st|aoe|clear | reset | weight <stat> <n>]", about = "GearAdvisor: your best single-target and AoE sets from what you carry, and what to keep (Beast Mastery Hunter for now)." },
+	{ cmd = "/varuz flighttimer [reset]", about = "What the flight timer knows; reset puts its panel back in the middle." },
+	{ cmd = "/varuz questheight <pixels>", about = "The tallest the quest list gets before it scrolls. 0 goes to the bottom of the screen." },
+	{ cmd = "/varuz resetquests", about = "Put the quest list back in its default spot." },
 	{ cmd = "/va", about = "VAchieve: open the achievement route. /va help lists its commands (/za still works)." },
 }
 
@@ -1128,6 +1204,14 @@ SlashCmdList.VARUZFOREVER = function(msg)
 		VaruzForeverDB.xpPos = nil
 		if ns.PlaceXP then ns.PlaceXP() end
 		print(P .. "XP display moved back to the top of the screen")
+	elseif msg:match("^gear") then
+		if ns.GearCommand then ns.GearCommand(msg:match("^gear%s*(.*)$")) end
+	elseif msg:match("^flighttimer") then
+		if ns.FlightTimerCommand then ns.FlightTimerCommand(msg:match("^flighttimer%s+(%S+)")) end
+	elseif msg:match("^questheight") then
+		if ns.QuestTracker and ns.QuestTracker.SetMaxHeight then ns.QuestTracker.SetMaxHeight(tonumber(msg:match("^questheight%s+(%d+)"))) end
+	elseif msg == "resetquests" and ns.QuestTracker then
+		ns.QuestTracker.ResetPosition()
 	elseif msg == "bank" then
 		if ns.OpenBankWindow then ns.OpenBankWindow() end
 	elseif msg == "rested" then

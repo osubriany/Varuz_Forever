@@ -24,7 +24,9 @@ Your bags are sorted into five sections:
 | Prep | Food, Potions, Consumable |
 | Profession | Cooking, Herb, Leather, Ores, Cloth and the rest |
 
-Toys you haven't learned are marked **Learn**. Toys you already know that no vendor buys are marked **Delete**.
+Things you can click to collect are marked **Learn**: toys, housing decor, cosmetic appearances, ensembles, mounts, pets, and recipes you can use. Ones you already have that no vendor buys are marked **Delete**.
+
+A soulbound piece of gear is marked **Sell**, with a gold coin, when you already own enough gear for that slot on a better upgrade track (Explorer < Adventurer < Veteran < Champion < Hero < Myth). Rings, trinkets and one-handers need two better ones; other slots need one. Pieces saved in an equipment set are never marked.
 
 At a banker, a Bank / Warband button picks the side you're moving items to:
 
@@ -32,6 +34,22 @@ At a banker, a Bank / Warband button picks the side you're moving items to:
 - Right-click a group name to move the whole group.
 
 The bag window switches itself off while Baganator is loaded.
+
+## GearAdvisor
+
+`/varuz gear` opens it. It works out two best sets from what you wear and carry: one for single-target raid bosses and one for AoE (Mythic+ and cleave bosses). It lists each swap with its gain.
+
+- Scores: estimated DPS from SimC stat weights, with the game's own diminishing returns on secondary stats. Tier 2/4-piece, the 2-embellishment cap, sockets and trinket effects are included.
+- Tooltips say which set an item is an upgrade for, keep (and why), or not needed. Bags show a green arrow on upgrades for either set.
+- **Equip and save** puts a set on and saves it as the equipment set "Varuz Single Target" or "Varuz AoE", so the equipment manager can swap them with one click.
+- Switching talent loadouts suggests the matching set: names with "AoE", "M+", "Mythic", "Dungeon" or "Cleave" mean AoE; "ST", "Single", "Boss" or "Raid" mean single target. Tag any other loadout with `/varuz gear loadout st` or `aoe`. A Mythic+ key suggests the AoE set. `/varuz gear auto on` equips it for you, out of combat.
+- The window has three views: the set, every item you own for each slot (ranked, with why), and which piece to upgrade first.
+- Character sheet: an arrow on each slot a set would change (green for the set on view, yellow for the other); hover it for the options. A GearAdvisor button sits by the weapon slot.
+- Quest reward choices, Great Vault rewards and Adventure Guide loot show their gain for both sets. The Item Upgrade window gets an "upgrade first" list.
+- A new upgrade in your bags is announced in chat.
+- Gems and enchants: for each set it picks the best gem for every socket and enchant for every slot (diminishing returns decide the stats) and lists what to add or change, with the gain. A socket icon marks those slots on the character sheet.
+- Sell is never shown on an item either set wants kept: the best spares for each slot (two for rings and trinkets), anything on the same upgrade track as what you wear, tier, embellished pieces, and effects it can't score.
+- Only Beast Mastery Hunter has a profile so far. See GearAdvisor/PLAN.md.
 
 ## VAchieve
 

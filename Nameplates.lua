@@ -47,12 +47,19 @@ local refreshAurasFor -- (updateAuras, set once it's defined below)
 
 local COLOR = {
 	hostile = { 0.78, 0.29, 0.23 }, neutral = { 0.88, 0.72, 0.27 }, friendly = { 0.55, 0.76, 0.35 },
-	tapped = { 0.5, 0.5, 0.5 }, execute = { 1, 0.5, 0.1 }, boss = { 0.6, 0.25, 0.85 },
+	tapped = { 0.5, 0.5, 0.5 }, execute = { 1, 0.5, 0.1 },
+	-- Enemy mobs by what they are (MobType below):
+	boss = { 0.12, 0.08, 0.9 },       -- bosses: blue
+	priority = { 0.45, 0.08, 0.95 },  -- high priority (a mini-boss / lieutenant, a level above you): purple
+	caster = { 0.95, 0.08, 0.85 },    -- elite casters (mana users): magenta
+	elite = { 0.1, 0.8, 0.92 },       -- other elites: cyan
+	normal = { 0.55, 0.55, 0.55 },    -- non-elite: gray
+	quest = { 1, 0.55, 0.1 },         -- needed for a quest you're on: orange
 	-- in a fight, by your threat on it (UnitThreatSituation 0-3)
 	threat = { [0] = { 0.25, 0.8, 0.3 }, [1] = { 0.95, 0.85, 0.2 }, [2] = { 1, 0.55, 0.1 }, [3] = { 0.85, 0.15, 0.12 } },
 }
 local EDGE = { 0, 0, 0, 0.9 }                 -- normal outline
-local BOSS_EDGE = { 0.75, 0.35, 1, 1 }         -- a boss: purple outline, even in a fight
+local BOSS_EDGE = { 0.45, 0.55, 1, 1 }         -- a boss: light blue outline, even in a fight
 local SKULL = "|TInterface\\TargetingFrame\\UI-TargetingFrame-Skull:12:12|t "
 local THREAT_WARN = { 1, 0.6, 0.1, 1 }        -- orange
 local THREAT_BAD = { 1, 0.15, 0.1, 1 }        -- red
@@ -331,6 +338,25 @@ local function build(plate)
 	f.cast.spell:SetPoint("RIGHT", f.cast.who, "LEFT", -4, 0)
 	f.cast.spell:SetJustifyH("LEFT")
 	f.cast.spell:SetWordWrap(false)
+	-- Green border: your interrupt is ready and this cast can be interrupted.
+	f.cast.ready = ns.newEdges(f.cast, "OVERLAY", 7)
+	ns.placeEdges(f.cast.ready, f.cast, -2, 2)
+	for _, t in ipairs(f.cast.ready) do t:SetColorTexture(0.25, 1, 0.1, 1) t:Hide() end
+	-- White glow around an important cast (the game's own "important" list), pulsing.
+	f.cast.glow = CreateFrame("Frame", nil, f.cast)
+	f.cast.glow:SetAllPoints()
+	f.cast.glow.edges = ns.newEdges(f.cast.glow, "OVERLAY", 6)
+	ns.placeEdges(f.cast.glow.edges, f.cast, -4, 3)
+	do
+		local pulse = f.cast.glow:CreateAnimationGroup()
+		pulse:SetLooping("BOUNCE")
+		local a = pulse:CreateAnimation("Alpha")
+		a:SetFromAlpha(1)
+		a:SetToAlpha(0.25)
+		a:SetDuration(0.45)
+		f.cast.glow.pulse = pulse
+	end
+	f.cast.glow:Hide()
 	f.cast:SetScript("OnUpdate", function(self)
 		if not self.timed then return end
 		local now = GetTime()
@@ -480,12 +506,12 @@ local function updatePct(f, cur, maxv)
 	if not plain(UnitIsUnit(f.unit, "target")) then f.pct:SetText("") return end
 	if plain(UnitIsDeadOrGhost(f.unit)) then f.pct:SetText("") return end
 	if not isSecret(cur) and not isSecret(maxv) then
-		f.pct:SetFormattedText("%.1f%%", (maxv and maxv > 0) and (cur or 0) / maxv * 100 or 0)
+		f.pct:SetFormattedText("%.2f%%", (maxv and maxv > 0) and (cur or 0) / maxv * 100 or 0)
 		return
 	end
 	local pct = UnitHealthPercent and CurveConstants and CurveConstants.ScaleTo100
 		and safe(UnitHealthPercent, f.unit, false, CurveConstants.ScaleTo100)
-	if pct == nil or not pcall(f.pct.SetFormattedText, f.pct, "%.1f%%", pct) then f.pct:SetText("") end
+	if pct == nil or not pcall(f.pct.SetFormattedText, f.pct, "%.2f%%", pct) then f.pct:SetText("") end
 end
 
 -- Smooth bars: the bar eases toward the new health every frame (down and up),
@@ -642,12 +668,67 @@ local function playerColor(unit)
 	return { cc.r, cc.g, cc.b }
 end
 
+-- Needed for a quest you're on: the game's own tooltip for the mob has an
+-- unfinished quest objective line. Kept per mob until your quest log changes.
+local questMobCache = {}
+local questRecolor = false
+local function isQuestMob(unit)
+	local guid = plain(safe(UnitGUID, unit))
+	if type(guid) ~= "string" then return false end
+	local v = questMobCache[guid]
+	if v ~= nil then return v end
+	v = false
+	local data = C_TooltipInfo and C_TooltipInfo.GetUnit and safe(C_TooltipInfo.GetUnit, unit)
+	local QO = Enum and Enum.TooltipDataLineType and Enum.TooltipDataLineType.QuestObjective
+	if QO and type(data) == "table" and type(data.lines) == "table" then
+		for _, line in ipairs(data.lines) do
+			if isSecret(line.type) then break end
+			if line.type == QO and line.completed ~= true then v = true break end
+		end
+	end
+	questMobCache[guid] = v
+	return v
+end
+
+-- What an enemy mob is, for its bar colour: "boss", "priority" (mini-boss /
+-- lieutenant, or a level above you), "caster" (an elite that uses mana),
+-- "elite", or "normal". nil for players and friendly units.
+local function mobType(f)
+	local unit = f.unit
+	if plain(UnitIsPlayer(unit)) ~= false then return nil end
+	local r = plain(UnitReaction(unit, "player"))
+	if r and r > 4 then return nil end
+	if f.boss then return "boss" end
+	local class = plain(UnitClassification(unit))
+	local lvl, mine = plain(UnitEffectiveLevel and UnitEffectiveLevel(unit)), plain(UnitEffectiveLevel and UnitEffectiveLevel("player"))
+	if lvl == -1 or (lvl and mine and lvl >= mine + 2) then return "boss" end
+	if (UnitIsLieutenant and plain(safe(UnitIsLieutenant, unit)) == true) or (lvl and mine and lvl >= mine + 1) then return "priority" end
+	if class == "elite" or class == "rareelite" or class == "worldboss" then
+		local base = plain(UnitClassBase and safe(UnitClassBase, unit))
+		local power = plain(UnitPowerType(unit))
+		if base == "PALADIN" or base == "MAGE" or (power and Enum.PowerType and power == Enum.PowerType.Mana) then return "caster" end
+		return "elite"
+	end
+	return "normal"
+end
+
 local function barColor(f, cur, maxv)
 	local unit = f.unit
-	local c = playerColor(unit) or threatColor(unit)
+	local inside, where = IsInInstance()
+	local dungeon = plain(inside) and (where == "party" or where == "raid" or where == "scenario")
+	local kind = not notMyTap(unit) and mobType(f) or nil
+	-- In a dungeon the mob's type wins over threat (the AGGRO / LOOSE warning still shows).
+	-- Out in the world your threat colours it during a fight, its type otherwise.
+	local c = playerColor(unit) or (not (dungeon and kind) and threatColor(unit)) or nil
 	if not c then
-		c = reactionColor(unit)
-		if f.boss and c ~= COLOR.tapped then c = COLOR.boss end
+		if kind and not dungeon and f.questMob and kind ~= "boss" then
+			c = COLOR.quest
+		elseif kind and not (kind == "normal" and plain(UnitReaction(unit, "player")) == 4) then
+			c = COLOR[kind] -- (a neutral non-elite keeps its yellow)
+		else
+			c = reactionColor(unit)
+			if f.boss and c ~= COLOR.tapped then c = COLOR.boss end
+		end
 	end
 	-- Warriors: Execute range.
 	if IS_WARRIOR and not isSecret(cur) and not isSecret(maxv) and cur and maxv and maxv > 0
@@ -690,7 +771,7 @@ local function updateName(f)
 	end
 	-- a boss: the name in purple (the bar colour shows threat in a fight)
 	if f.boss then
-		f.name:SetTextColor(0.85, 0.6, 1)
+		f.name:SetTextColor(0.65, 0.72, 1)
 	else
 		f.name:SetTextColor(1, 1, 1)
 	end
@@ -723,10 +804,81 @@ local function updateName(f)
 end
 
 local function castInfo(unit)
-	local name, _, icon, startMS, endMS, _, _, notInterruptible = safe(UnitCastingInfo, unit)
-	if name then return name, icon, startMS, endMS, notInterruptible, false end
-	local cname, _, cicon, cstart, cend, _, cNot = safe(UnitChannelInfo, unit)
-	if cname then return cname, cicon, cstart, cend, cNot, true end
+	local name, _, icon, startMS, endMS, _, _, notInterruptible, spellID = safe(UnitCastingInfo, unit)
+	if name then return name, icon, startMS, endMS, notInterruptible, false, spellID end
+	local cname, _, cicon, cstart, cend, _, cNot, cSpell = safe(UnitChannelInfo, unit)
+	if cname then return cname, cicon, cstart, cend, cNot, true, cSpell end
+end
+
+-- a when state is true, b when false. A hidden (secret) state still picks:
+-- the game works it out (EvaluateColorValueFromBoolean) and the bar takes the
+-- hidden answer. nil state: b.
+local evalBool = C_CurveUtil and C_CurveUtil.EvaluateColorValueFromBoolean
+local function pickBool(state, a, b)
+	if state == nil then return b end
+	if not isSecret(state) then if state then return a end return b end
+	if evalBool then
+		local ok, v = pcall(evalBool, state, a, b)
+		if ok then return v end
+	end
+	return b
+end
+
+-- Your interrupt: the first one this character knows. Ready = not cooling down
+-- (the global cooldown doesn't count).
+local INTERRUPTS = {
+	WARRIOR = { 6552 }, PALADIN = { 96231, 31935 }, HUNTER = { 147362, 187707 }, ROGUE = { 1766 },
+	PRIEST = { 15487 }, DEATHKNIGHT = { 47528 }, SHAMAN = { 57994 }, MAGE = { 2139 },
+	WARLOCK = { 19647, 132409, 119910 }, MONK = { 116705 }, DRUID = { 106839, 78675 },
+	DEMONHUNTER = { 183752 }, EVOKER = { 351338 },
+}
+local Kick = { id = nil, ready = false }
+function Kick.find()
+	Kick.id = nil
+	for _, id in ipairs(INTERRUPTS[playerClass] or {}) do
+		local known = (IsPlayerSpell and plain(safe(IsPlayerSpell, id)))
+			or (IsSpellKnownOrOverridesKnown and plain(safe(IsSpellKnownOrOverridesKnown, id)))
+			or (IsSpellKnown and plain(safe(IsSpellKnown, id, true)))
+		if known then Kick.id = id break end
+	end
+end
+function Kick.read()
+	if not Kick.id then return false end
+	local info = C_Spell and C_Spell.GetSpellCooldown and safe(C_Spell.GetSpellCooldown, Kick.id)
+	if type(info) ~= "table" then return false end
+	local active, gcd = info.isActive, info.isOnGCD
+	if isSecret(active) or isSecret(gcd) then return false end
+	if active == nil then
+		local d = plain(info.duration)
+		active = d and d > 1.6 or false -- (older field set: a cooldown longer than the GCD)
+		gcd = false
+	end
+	return not (active and not gcd)
+end
+-- The green border on one cast bar.
+function Kick.paint(cb)
+	if not Kick.ready then
+		for _, t in ipairs(cb.ready) do t:Hide() end
+		return
+	end
+	local a = pickBool(cb.notInterruptible, 0, 1)
+	for _, t in ipairs(cb.ready) do
+		if not pcall(t.SetVertexColor, t, 1, 1, 1, a) then t:SetVertexColor(1, 1, 1, 0) end
+		t:Show()
+	end
+end
+-- Re-read on cooldown events, and every 0.25 s while it is cooling down (the
+-- end of a cooldown does not always send one). Shown cast bars follow.
+function Kick.update()
+	local was = Kick.ready
+	Kick.ready = Kick.read()
+	if was ~= Kick.ready then
+		for _, f in pairs(skinned) do if f.cast:IsShown() then Kick.paint(f.cast) end end
+	end
+	if Kick.id and not Kick.ready and not Kick.polling then
+		Kick.polling = true
+		C_Timer.After(0.25, function() Kick.polling = false Kick.update() end)
+	end
 end
 
 -- Who the cast is aimed at: the caster's target while it casts. "YOU" in red,
@@ -751,12 +903,35 @@ end
 local function updateCast(f)
 	local cb = f.cast
 	if not UnitCastingInfo then cb:Hide() return end
-	local name, icon, startMS, endMS, notInterruptible, channel = castInfo(f.unit)
-	if not name then cb:Hide() return end
+	local name, icon, startMS, endMS, notInterruptible, channel, spellID = castInfo(f.unit)
+	if not name then cb:Hide() cb.glow.pulse:Stop() cb.glow:Hide() return end
 	cb.channel = channel
+	cb.notInterruptible = notInterruptible
 	if not pcall(cb.spell.SetText, cb.spell, name) then cb.spell:SetText("") end
 	if not pcall(cb.icon.SetTexture, cb.icon, icon) then cb.icon:SetTexture(nil) end
-	if plain(notInterruptible) then cb:SetStatusBarColor(0.55, 0.55, 0.55) else cb:SetStatusBarColor(1, 0.6, 0.15) end
+	-- Colour: channel blue, cast yellow; important orange-red (with the white
+	-- glow); can't be interrupted dark gray, over all of them.
+	local important
+	if spellID ~= nil and C_Spell and C_Spell.IsSpellImportant then
+		important = safe(C_Spell.IsSpellImportant, spellID)
+	end
+	local r, g, b
+	if channel then r, g, b = 0.1, 0.4, 0.95 else r, g, b = 0.95, 0.72, 0.05 end
+	r, g, b = pickBool(important, 1, r), pickBool(important, 0.4, g), pickBool(important, 0.05, b)
+	r, g, b = pickBool(notInterruptible, 0.3, r), pickBool(notInterruptible, 0.3, g), pickBool(notInterruptible, 0.3, b)
+	if not pcall(cb.SetStatusBarColor, cb, r, g, b) then cb:SetStatusBarColor(0.95, 0.72, 0.05) end
+	if important ~= nil and (isSecret(important) or important == true) then
+		local a = pickBool(important, 1, 0)
+		for _, t in ipairs(cb.glow.edges) do
+			if not pcall(t.SetVertexColor, t, 1, 1, 1, a) then t:SetVertexColor(1, 1, 1, 0) end
+		end
+		cb.glow:Show()
+		if not cb.glow.pulse:IsPlaying() then cb.glow.pulse:Play() end
+	else
+		cb.glow.pulse:Stop()
+		cb.glow:Hide()
+	end
+	Kick.paint(cb)
 	updateCastWho(f)
 	startMS, endMS = plain(startMS), plain(endMS)
 	if startMS and endMS and endMS > startMS then
@@ -1175,8 +1350,15 @@ local function updateHover(f)
 	if over then hoverOn = true end
 end
 
+-- Quest mobs only out in the world (inside, the tooltip is hidden from addons).
+local function checkQuestMob(f)
+	local inside = plain(IsInInstance())
+	f.questMob = not inside and isQuestMob(f.unit) or false
+end
+
 local function updateAll(f)
 	f.boss = isBoss(f.unit)
+	checkQuestMob(f)
 	updateHealth(f, true) -- (new mob on this plate: no easing from the last one)
 	updateTarget(f)
 	updateHover(f)
@@ -1253,7 +1435,7 @@ ev:SetScript("OnEvent", function(_, event, unit)
 			"UNIT_NAME_UPDATE", "UNIT_LEVEL", "UNIT_FACTION", "UNIT_FLAGS", "UNIT_CLASSIFICATION_CHANGED", "UNIT_AURA",
 			"UNIT_THREAT_SITUATION_UPDATE", "UNIT_THREAT_LIST_UPDATE", "QUEST_LOG_UPDATE", "UPDATE_SHAPESHIFT_FORM",
 			"GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "PLAYER_TARGET_CHANGED", "RAID_TARGET_UPDATE", "INSTANCE_ENCOUNTER_ENGAGE_UNIT",
-			"UPDATE_MOUSEOVER_UNIT", "UNIT_TARGET" }) do
+			"UPDATE_MOUSEOVER_UNIT", "UNIT_TARGET", "SPELL_UPDATE_COOLDOWN", "SPELLS_CHANGED", "UNIT_PET" }) do
 			pcall(ev.RegisterEvent, ev, e)
 		end
 		for e in pairs(CAST) do pcall(ev.RegisterEvent, ev, e) end
@@ -1263,8 +1445,18 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		ns.Plates.Every(2, function()
 			for _, f in pairs(skinned) do updateQuest(f) updateAuras(f) end
 		end)
+		Kick.find()
+		Kick.update()
 		prewarmPlates()
 		skinAll()
+		return
+	end
+	-- Your interrupt: ready or not (the green border on cast bars).
+	if event == "SPELL_UPDATE_COOLDOWN" then Kick.update() return end
+	if event == "SPELLS_CHANGED" or event == "UNIT_PET" then
+		if event == "UNIT_PET" and unit ~= "player" then return end
+		Kick.find()
+		Kick.update()
 		return
 	end
 	if event == "NAME_PLATE_CREATED" then
@@ -1309,6 +1501,15 @@ ev:SetScript("OnEvent", function(_, event, unit)
 	if event == "QUEST_LOG_UPDATE" then
 		wipe(questCache)
 		for _, f in pairs(skinned) do updateQuest(f) end
+		-- Orange quest mobs: the log changes in bursts, so one re-read after them.
+		if not questRecolor then
+			questRecolor = true
+			C_Timer.After(0.5, function()
+				questRecolor = false
+				wipe(questMobCache)
+				for _, f in pairs(skinned) do checkQuestMob(f) updateHealth(f) end
+			end)
+		end
 		return
 	end
 	if event == "UPDATE_SHAPESHIFT_FORM" or event == "GROUP_ROSTER_UPDATE"

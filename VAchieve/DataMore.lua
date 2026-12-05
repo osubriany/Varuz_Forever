@@ -20,6 +20,10 @@ local SNAKE = 63641
 local FANGS = {93024, "'Come With Me'"}
 local SKIES = {92920, "'Down With the Skies'"}
 local SIN = {92936, "'The Summoning of Ula'tek'"}
+-- Scout Oma'ema's camp quest needs more than ATT lists: Zygor's guide picks it
+-- up right after 'Nature of Her Wounds' (93419), the end of the Altar of Fangs
+-- chain (Awakened Evil 92937 -> Altar of Fangs 93417 -> 93419).
+local WOUNDS = {{93024, 93419}, "'Nature of Her Wounds'"}
 -- {criteria, tldr, point, gate}; the id stays sn_<index> so saved marks still match.
 local stories = {
     {"Strange Friends in Odd Places", "Talk to Ofi the Sly at her swamp hut: 'Dealing with Pests'.", {C, 61.1, 32.9}, SKIES},
@@ -29,7 +33,7 @@ local stories = {
     {"Don't be Afrayed", "Olawu: 'Ghosts of the Ring'. Also unlocks Ki'clak Snack Attack.", {C, 58.6, 47.2}, FANGS},
     {"A Bond of Brothers", "Aol'ggin: escort him and Tekkan north.", {C, 56.5, 43.1}, FANGS},
     {"The Troubles of Mlurkkr Mire", "Ra'kamu: 'Trouble in the Swamp'.", {C, 57.5, 47.4}, FANGS},
-    {"Somethin' Bad Inside", "Scout Oma'ema: 'Somethin's Not Right', then Apothecary Dezi (57.2, 48.4).", {C, 57.0, 48.0}, FANGS},
+    {"Somethin' Bad Inside", "Scout Oma'ema: 'Somethin's Not Right', then Apothecary Dezi (57.2, 48.4).", {C, 57.0, 48.0}, WOUNDS},
     {"Living Legend", "Kehiah at the campfire: 'Living Legend' scenario.", {C, 59.4, 50.9}, SKIES},
     {"The Monster's Mother", "Kul'amara: 'Gone Dark' (missing scouts in the Blistering Terrace tomb).", {C, 57.9, 46.7}, FANGS},
 }
@@ -47,6 +51,14 @@ add{id="cmp_fangs", stop="coiled", kind="chain", name="Campaign: An Island of Fa
 add{id="cmp_sin", stop="coiled", kind="chain", name="Campaign: Original Sin", tldr="Curse of Ula'tek campaign: 'Original Sin' up to 'The Summoning of Ula'tek'. It opens Tokka's Crew.",
     note="Follow the campaign quest in your quest log: this point is where 'The Summoning of Ula'tek' is handed in.",
     pts={{C, 69.2, 64.2, "'The Summoning of Ula'tek'."}}, q=SIN[1]}
+-- After Original Sin: the Altar of Fangs chain, which opens Somethin' Bad Inside.
+add{id="cmp_awaken", stop="coiled", kind="chain", name="Campaign: Awakened Evil", tldr="Curse of Ula'tek campaign: hand in 'Awakened Evil'. Next is the Altar of Fangs in the Vaults.",
+    pts={{C, 57.5, 49.1, "Hand in 'Awakened Evil'."}}, q=92937, after=SIN[1], afterName=SIN[2]}
+add{id="cmp_altar", stop="coiled", kind="chain", name="Campaign: Altar of Fangs", tldr="'The Vaults of Atal'Utek: Altar of Fangs'. Clear the Vaults chain, then hand in to Lady Liadrin.",
+    note="Inside the Vaults: 'Into the Vaults', 'One Coin Too Many', 'The Altar of Corrosion' and 'A Toxic Tour'. Follow the campaign quest in your log.",
+    pts={{C, 57.3, 48.6, "Lady Liadrin: hand in 'Altar of Fangs'."}}, q=93417, after=92937, afterName="'Awakened Evil'"}
+add{id="cmp_wounds", stop="coiled", kind="chain", name="Campaign: Nature of Her Wounds", tldr="Lady Liadrin: 'Nature of Her Wounds'. Place, then destroy the Fang of Ula'tek next to her. Opens Somethin' Bad Inside.",
+    pts={{C, 57.35, 48.62, "Fang of Ula'tek, then Zul'jarra."}}, q=93419, after=93417, afterName="'Altar of Fangs'"}
 -- Tokka's Crew opens with three quests you can do at any reputation
 -- (96110, 98343, 96111); the finale waits for Venom Trawler. Until then the
 -- Tokka dailies (Data.lua) are what raise it.
