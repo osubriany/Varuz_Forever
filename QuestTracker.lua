@@ -121,6 +121,35 @@ local function readTasks(out)
 		local inArea = GetTaskInfo and plain(safe(GetTaskInfo, id))
 		if inArea then add(id) end
 	end
+	-- An outdoor scenario step (an area event like 'Cull the Brood'): the game's
+	-- tracker is hidden outside instances, so it shows here instead.
+	local inInstance = IsInInstance()
+	if not inInstance and C_Scenario and C_Scenario.IsInScenario and safe(C_Scenario.IsInScenario) == true
+		and C_ScenarioInfo and C_ScenarioInfo.GetScenarioStepInfo then
+		local step = safe(C_ScenarioInfo.GetScenarioStepInfo)
+		local info = C_ScenarioInfo.GetScenarioInfo and safe(C_ScenarioInfo.GetScenarioInfo)
+		if type(step) == "table" then
+			local title = plain(step.title)
+			if type(title) ~= "string" or title == "" then title = type(info) == "table" and plain(info.name) or nil end
+			if type(title) == "string" and title ~= "" then
+				local objs = {}
+				for i = 1, (plain(step.numCriteria) or 0) do
+					local c = C_ScenarioInfo.GetCriteriaInfo and safe(C_ScenarioInfo.GetCriteriaInfo, i)
+					if type(c) == "table" then
+						local text = plain(c.description) or ""
+						local q, tot = plain(c.quantity), plain(c.totalQuantity)
+						if plain(c.isWeightedProgress) and type(q) == "number" then
+							text = (text ~= "" and (text .. ": ") or "Progress: ") .. q .. "%"
+						elseif type(q) == "number" and type(tot) == "number" and tot > 1 then
+							text = q .. "/" .. tot .. " " .. text
+						end
+						if text ~= "" then objs[#objs + 1] = { text = text, done = plain(c.completed) == true } end
+					end
+				end
+				out[#out + 1] = { questID = -1, title = title, task = "Bonus", objectives = objs, ready = false, dist = 0 }
+			end
+		end
+	end
 	local n = C_QuestLog.GetNumWorldQuestWatches and plain(safe(C_QuestLog.GetNumWorldQuestWatches)) or 0
 	for i = 1, n do
 		add(C_QuestLog.GetQuestIDForWorldQuestWatchIndex and safe(C_QuestLog.GetQuestIDForWorldQuestWatchIndex, i), true)
@@ -572,7 +601,7 @@ local function questRow(i)
 	r.lines = {}
 	r:SetScript("OnClick", function(self, button)
 		local q = self.quest
-		if not q then return end
+		if not q or (q.questID or 0) < 0 then return end -- (an outdoor scenario step: not a quest)
 		if button == "RightButton" then openInLog(q)
 		elseif IsShiftKeyDown() then linkQuest(q)
 		elseif q.ready and q.auto and ShowQuestComplete then pcall(ShowQuestComplete, q.questID)
@@ -825,7 +854,7 @@ ev:SetScript("OnEvent", function(_, event)
 		for _, e in ipairs({ "QUEST_LOG_UPDATE", "QUEST_WATCH_UPDATE", "UNIT_QUEST_LOG_CHANGED", "ZONE_CHANGED_NEW_AREA",
 			"ZONE_CHANGED", "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "PLAYER_LEVEL_UP", "SUPER_TRACKING_CHANGED",
 			"QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN", "WORLD_QUEST_COMPLETED_BY_SPELL", "TASK_PROGRESS_UPDATE",
-			"QUEST_AUTOCOMPLETE", "EDIT_MODE_LAYOUTS_UPDATED" }) do
+			"QUEST_AUTOCOMPLETE", "EDIT_MODE_LAYOUTS_UPDATED", "SCENARIO_CRITERIA_UPDATE", "SCENARIO_UPDATE" }) do
 			pcall(ev.RegisterEvent, ev, e)
 		end
 		-- Re-sort as you move, so two quests of the same level stay nearest-first.
@@ -840,7 +869,13 @@ end)
 
 ns.OnFeatureChanged(function(key)
 	if key ~= "questTracker" then return end
-	if on() then place() applyTrackerBg() hideBlizzard() refresh() else frame:Hide() end
+	if on() then place() applyTrackerBg() hideBlizzard() refresh()
+	else
+		frame:Hide()
+		-- the game's tracker back as it was (its sections return after a /reload)
+		local otf = _G.ObjectiveTrackerFrame
+		if otf then otf:SetAlpha(1) if not InCombatLockdown() then otf:Show() end end
+	end
 end)
 
 ---------------------------------------------------------------------------
@@ -931,44 +966,60 @@ local function layoutItems(list, n)
 end
 
 ---------------------------------------------------------------------------
--- The game's own tracker (scenarios, achievements, professions) sits just
--- below this list instead of on top of it. Out of a fight only.
+-- The game's own tracker. In the open world this list is the only quest
+-- display: the game's tracker is hidden (and kept invisible if the game
+-- shows it again). Inside a dungeon, delve, raid or scenario instance it
+-- comes back for the instance's objectives, docked once below this list.
+-- (Re-docking it every time the game moved it fought the game's own layout
+-- and made it flicker, so nothing here reacts to it moving any more.)
 ---------------------------------------------------------------------------
--- Edit Mode and the right-side frame manager put the game's tracker back
--- where they keep it whenever they lay out, so every time something moves
--- it, it's docked again (on the next frame, out of a fight).
-local docking, hooked, dockQueued = false, false, false
-local dockBlizzard
-local function dockSoon()
-	if docking or dockQueued then return end
-	dockQueued = true
-	C_Timer.After(0, function() dockQueued = false dockBlizzard() end)
+local function blizzardWanted()
+	local inInstance, kind = IsInInstance()
+	return inInstance and (kind == "party" or kind == "raid" or kind == "scenario") or false
 end
-function dockBlizzard()
+
+local function dockBlizzard()
 	local otf = _G.ObjectiveTrackerFrame
-	if not otf or InCombatLockdown() or not on() then return end
-	if not hooked then
-		hooked = true
-		hooksecurefunc(otf, "SetPoint", dockSoon)
-		hooksecurefunc(otf, "ClearAllPoints", dockSoon)
-		if otf.ApplySystemAnchor then hooksecurefunc(otf, "ApplySystemAnchor", dockSoon) end
+	if not otf or not on() then return end
+	if not blizzardWanted() then
+		-- alpha is never blocked in a fight; Hide is, so only out of one
+		otf:SetAlpha(0)
+		if not InCombatLockdown() and otf:IsShown() then otf:Hide() end
+		return
 	end
+	otf:SetAlpha(1)
+	if InCombatLockdown() then return end
+	if not otf:IsShown() then otf:Show() end
 	local want = frame:IsShown() and "BOTTOMRIGHT" or "TOPRIGHT"
 	local point, rel, relPoint = otf:GetPoint(1)
 	if point == "TOPRIGHT" and rel == frame and relPoint == want and otf:GetNumPoints() == 1 then return end
-	docking = true
 	otf:ClearAllPoints()
 	otf:SetPoint("TOPRIGHT", frame, want, 0, -6)
-	docking = false
 end
--- after a fight, settle anything that moved it meanwhile
+-- entering or leaving an instance, and after a fight (Hide waits for that)
 local dockEv = CreateFrame("Frame")
-dockEv:RegisterEvent("PLAYER_REGEN_ENABLED")
-dockEv:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
-dockEv:SetScript("OnEvent", function() dockSoon() end)
+for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_ENABLED", "SCENARIO_UPDATE" }) do
+	pcall(dockEv.RegisterEvent, dockEv, e)
+end
+dockEv:SetScript("OnEvent", function() C_Timer.After(0.2, dockBlizzard) end)
+-- if the game shows it again in the open world, it stays invisible (and is
+-- hidden on the next frame, out of a fight)
+local hookedShow = false
+local function hookShow()
+	local otf = _G.ObjectiveTrackerFrame
+	if hookedShow or not otf then return end
+	hookedShow = true
+	otf:HookScript("OnShow", function(self)
+		if on() and not blizzardWanted() then
+			self:SetAlpha(0)
+			C_Timer.After(0, function() if not InCombatLockdown() and not blizzardWanted() and on() then self:Hide() end end)
+		end
+	end)
+end
 
 function ns.QuestTrackerAfterRefresh(list, n)
 	layoutItems(list, n)
+	hookShow()
 	dockBlizzard()
 end
 -- item cooldowns, without re-laying out the whole list

@@ -92,7 +92,7 @@ local TRACK = (ITEM_UPGRADE_TOOLTIP_FORMAT_STRING or "Upgrade Level: %s %d/%d")
 	:gsub("[%^%$%(%)%.%[%]%*%+%-%?]", "%%%0"):gsub("%%s", "(.-)"):gsub("%%d", "%%d+")
 local UNIQUE = ITEM_UNIQUE_EQUIPPABLE or "Unique-Equipped"
 -- Effect lines that don't change damage: never "unscored".
-local HARMLESS = { "damage taken", "stamina", "leech", "avoidance", "movement speed", "create a soulbound",
+local HARMLESS = { "damage taken", "stamina", "leech", "avoidance", "movement speed", "your speed", "create a soulbound",
 	"health", "absorb", "heal" }
 
 -- Tooltips write some numbers as sums: "(1 * 1360484)", "(111803 * 25 / 100 * 1)".
@@ -573,6 +573,7 @@ local results = {} -- mode -> { best = {slot = cand}, score, wornScore, swaps, k
 local keepAll = {}  -- link -> reason (either set) or false (neither)
 local dirty = true
 local newUpgrades -- (below)
+local finish -- (below: gems and enchants)
 
 local function solve(mode, wornSet, pool)
 	local p = GA.Profile()
@@ -1019,7 +1020,7 @@ local function optionFor(p, slot, e)
 	return nil
 end
 
-local function finish(mode, r, wornSet)
+function finish(mode, r, wornSet)
 	local p = GA.Profile()
 	if not (p and p.gems and p.enchants) then return end
 	local w = GA.Weights(mode)

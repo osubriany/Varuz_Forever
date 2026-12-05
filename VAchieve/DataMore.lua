@@ -24,7 +24,7 @@ local SIN = {92936, "'The Summoning of Ula'tek'"}
 -- up right after 'Nature of Her Wounds' (93419), the end of the Altar of Fangs
 -- chain (Awakened Evil 92937 -> Altar of Fangs 93417 -> 93419).
 local WOUNDS = {{93024, 93419}, "'Nature of Her Wounds'"}
--- {criteria, tldr, point, gate}; the id stays sn_<index> so saved marks still match.
+-- {criteria, tldr, point, gate, chain}; the id stays sn_<index> so saved marks still match.
 local stories = {
     {"Strange Friends in Odd Places", "Talk to Ofi the Sly at her swamp hut: 'Dealing with Pests'.", {C, 61.1, 32.9}, SKIES},
     {"Tokka's Crew", "Captain Tokka: the last two quests. 'Cursed Angler' (rank 3) opens the next one, 'Venom Trawler' (rank 4) the finale.", {C, 57.2, 48.6}, SIN},
@@ -33,7 +33,9 @@ local stories = {
     {"Don't be Afrayed", "Olawu: 'Ghosts of the Ring'. Also unlocks Ki'clak Snack Attack.", {C, 58.6, 47.2}, FANGS},
     {"A Bond of Brothers", "Aol'ggin: escort him and Tekkan north.", {C, 56.5, 43.1}, FANGS},
     {"The Troubles of Mlurkkr Mire", "Ra'kamu: 'Trouble in the Swamp'.", {C, 57.5, 47.4}, FANGS},
-    {"Somethin' Bad Inside", "Scout Oma'ema: 'Somethin's Not Right', then Apothecary Dezi (57.2, 48.4).", {C, 57.0, 48.0}, WOUNDS},
+    {"Somethin' Bad Inside", "Scout Oma'ema: 'Somethin's Not Right', then Apothecary Dezi (57.2, 48.4).", {C, 57.0, 48.0}, WOUNDS,
+        -- the storyline's quests in order (Wowhead): the step follows whichever you're on
+        {96089, 96090, 96091, 96092, 96093, 96094, 96095, 96096, 96097, 96098, 96099}},
     {"Living Legend", "Kehiah at the campfire: 'Living Legend' scenario.", {C, 59.4, 50.9}, SKIES},
     {"The Monster's Mother", "Kul'amara: 'Gone Dark' (missing scouts in the Blistering Terrace tomb).", {C, 57.9, 46.7}, FANGS},
 }
@@ -41,7 +43,7 @@ for i, s in ipairs(stories) do
     local gate = s[4]
     add{id="sn_" .. i, stop="coiled", kind="quest", name=s[1], tldr=s[2],
         note="Snake Charmed, I'm Sure: only the storyline's final turn-in counts. Its NPC shows up after the campaign quest " .. gate[2] .. ".",
-        pts={s[3]}, ach=SNAKE, crit=s[1], after=gate[1], afterName=gate[2]}
+        pts={s[3]}, ach=SNAKE, crit=s[1], after=gate[1], afterName=gate[2], chain=s[5]}
 end
 -- The campaign chapters that open them (The Curse of Ula'tek, 62297). Routed
 -- only until the gate quest is turned in; follow the campaign quest in your log.

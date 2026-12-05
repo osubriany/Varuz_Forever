@@ -418,11 +418,57 @@ end
 -- campaign chapter that makes an NPC show up. Not done yet = locked.
 function ns:AfterOK(t)
     if not t.after then return true end
+    -- a storyline you've already started is past its gate
+    if t.chain and t.chainStarted then return true end
     local list = type(t.after) == "table" and t.after or {t.after}
     for _, id in ipairs(list) do
         if not C_QuestLog.IsQuestFlaggedCompleted(id) then return false, id end
     end
     return true
+end
+
+-- t.chain = {questIDs in order}: a storyline. The step follows the part you're
+-- on: once any part is turned in (or in your log) the gate is behind you,
+-- and the text and arrow point at the current part instead of the first.
+function ns:ChainStep(t)
+    if not t.chain then return end
+    t.baseTldr = t.baseTldr or t.tldr
+    t.basePts = t.basePts or t.pts
+    local n, cur, inLog, started = #t.chain, nil, false, false
+    for i, id in ipairs(t.chain) do
+        local done = C_QuestLog.IsQuestFlaggedCompleted(id)
+        local on = C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id)
+        if done or on then started = true end
+        if on then cur, inLog = i, true break end
+        if not done and not cur then cur = i end
+    end
+    t.chainStarted = started
+    if not cur or (cur == 1 and not inLog) then
+        t.tldr, t.pts = t.baseTldr, t.basePts
+        return
+    end
+    local id = t.chain[cur]
+    local name = (C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id)) or ("quest " .. id)
+    if inLog then
+        t.tldr = ("In your quest log: '%s' (part %d of %d). Follow its objectives."):format(name, cur, n)
+        -- the game's waypoint for that quest, when it gives one
+        local map, x, y
+        if C_QuestLog.GetNextWaypoint then
+            local ok, m, wx, wy = pcall(C_QuestLog.GetNextWaypoint, id)
+            if ok then map, x, y = m, wx, wy end
+        end
+        if map and x and y and not isSecret(map) and not isSecret(x) then
+            t.pts = {{map, x * 100, y * 100, ("'%s'"):format(name)}}
+        else
+            t.pts = t.basePts
+        end
+    else
+        local prev = t.chain[cur - 1]
+        local prevName = prev and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(prev)
+        t.tldr = ("Next: pick up '%s' (part %d of %d)%s."):format(name, cur, n,
+            prevName and (", offered after '" .. prevName .. "'") or "")
+        t.pts = t.basePts
+    end
 end
 
 -- t.friend = {factionID, rank, "Rank name"}: a friendship reputation (like
@@ -561,6 +607,7 @@ end
 function ns:TaskState(t)
     if self:IsDone(t) then return "done" end
     if self:IsSnoozed(t) then return "snoozed" end
+    if t.chain then self:ChainStep(t) end
     if not t.pts then return "nopos" end
     if not self:AfterOK(t) or not self:FriendOK(t) then return "locked" end
     if t.gate and not t.gate(self, t) then return "waiting" end
