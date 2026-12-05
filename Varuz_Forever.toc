@@ -1,0 +1,53 @@
+## Interface: 120105, 120107
+## Title: Varuz Forever
+## Notes: Quality of life for retail WoW, from Zyde Forever: flat unit frames and nameplates, tidy bars, info bar, loot feed, map markers, marker wheel and more (/varuz).
+## Author: Zyde
+## Version: 0.1.0
+## SavedVariables: VaruzForeverDB, VAchieveDB
+## SavedVariablesPerCharacter: VAchieveCharDB
+## OptionalDeps: TomTom
+## X-License: GPL-3.0-or-later
+
+# Core: helpers, feature switches, options window, /varuz. Style.lua next: other files use its edges as they load.
+Varuz_Forever.lua
+Style.lua
+
+# Shared readers
+Bags.lua
+Plates.lua
+Presence.lua
+
+# Phase 1: quality of life
+XP.lua
+Tidy.lua
+InfoBar.lua
+AutoRepair.lua
+LootFeed.lua
+MapNotes.lua
+MapShare.lua
+MarkerWheel.lua
+Mounts.lua
+NpcKeys.lua
+Guild.lua
+ChatLook.lua
+MinimapLook.lua
+MinimapButtons.lua
+
+# Bags (phase 5, brought forward)
+BagWindow.lua
+
+# Phase 2: frames
+UnitFrames.lua
+Nameplates.lua
+
+# VAchieve (achievement routing, /va), was the ZAchieve addon; merged in 2026-12-05. Its own private table, varuz.VA.
+VAchieve\Data.lua
+VAchieve\DataMore.lua
+VAchieve\DataExtra.lua
+VAchieve\Core.lua
+VAchieve\Router.lua
+VAchieve\Arrow.lua
+VAchieve\UI.lua
+VAchieve\Prey.lua
+VAchieve\Extras.lua
+VAchieve\Helpers.lua

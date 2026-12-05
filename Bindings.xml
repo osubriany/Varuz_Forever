@@ -1,0 +1,18 @@
+<Bindings>
+	<Binding name="CLICK VaruzForeverFishButton:LeftButton" category="Varuz Forever">
+		-- Handled by the secure button VaruzForeverFishButton in Varuz_Forever.lua
+	</Binding>
+	<Binding name="CLICK VaruzForeverMarkerKey:LeftButton" category="Varuz Forever">
+	</Binding>
+	<Binding name="CLICK VaruzForeverWorldMarkerKey:LeftButton" category="Varuz Forever">
+	</Binding>
+	<Binding name="CLICK VaruzForeverButtonBagKey:LeftButton" category="Varuz Forever">
+	</Binding>
+	<Binding name="CLICK VaruzForeverMountKey:LeftButton" category="Varuz Forever">
+		-- Summons a random favorite mount (Mounts.lua).
+	</Binding>
+	<Binding name="VACHIEVE_TOGGLE" header="VACHIEVE" category="Varuz Forever">VAchieve.UI:Toggle()</Binding>
+	<Binding name="VACHIEVE_DONE" category="Varuz Forever">local t = VAchieve:Current() if t then VAchieve:MarkDone(t) end</Binding>
+	<Binding name="VACHIEVE_SKIP" category="Varuz Forever">local t = VAchieve:Current() if t then VAchieve:Skip(t) end</Binding>
+	<Binding name="VACHIEVE_NEXT" category="Varuz Forever">local t = VAchieve:Current() if t then VAchieve:Advance(t, 1, true) end</Binding>
+</Bindings>
