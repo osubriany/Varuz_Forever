@@ -61,10 +61,11 @@ local function wrapNamed()
 	local VA = ns.VA
 	if VA then
 		for _, k in ipairs({ "RequestSolve", "RecheckRouteState", "OnTick", "UpdateWaypoint", "OnRouteReady",
-			"ScanVignettes", "ScanPOIs", "InvalidateState" }) do
+			"ScanVignettes", "ScanPOIs", "InvalidateState", "ZoneAchievements", "ActiveStop", "TasksInScope" }) do
 			ns.PerfWrapMethod(VA, k, "VAchieve " .. k)
 		end
 		if VA.UI then ns.PerfWrapMethod(VA.UI, "DoRefresh", "VAchieve window refresh") end
+		if VA.UI then ns.PerfWrapMethod(VA.UI, "OngoingData", "VAchieve Ongoing tab list") end
 		if VA.Completionist then ns.PerfWrapMethod(VA.Completionist, "Rebuild", "VAchieve completionist rebuild") end
 		if VA.Extras then ns.PerfWrapMethod(VA.Extras, "CheckAlarms", "VAchieve alarms") end
 	end
@@ -90,7 +91,7 @@ function Perf.Command(arg)
 	for label, s in pairs(Perf.stats) do rows[#rows + 1] = { label = label, s = s } end
 	table.sort(rows, function(a, b) return a.s.max > b.s.max end)
 	print(P .. ("slowest parts (worst single call; calls of %d ms or more):"):format(SLOW))
-	for i = 1, math.min(12, #rows) do
+	for i = 1, math.min(20, #rows) do
 		local r = rows[i]
 		print(("  |cffffd200%.0f ms|r  %s  |cff9aa1ad(%d slow of %d calls, %.0f ms in all)|r"):format(r.s.max, r.label, r.s.slow, r.s.n, r.s.total))
 	end

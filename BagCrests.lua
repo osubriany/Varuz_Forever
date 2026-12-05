@@ -61,6 +61,17 @@ w:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 w:RegisterEvent("PLAYER_ENTERING_WORLD")
 w:SetScript("OnEvent", function() dirty = true end)
 
+-- How many crests of a tier ("Hero") you hold (GearAdvisor plans upgrades with it).
+function ns.CrestCount(tier)
+	if not crestID or (not next(crestID) and GetTime() - lastFind > 60) then findCrests() end
+	local id = crestID[tier]
+	if not id then return 0 end
+	local info = safe(C_CurrencyInfo.GetCurrencyInfo, id)
+	local n = type(info) == "table" and info.quantity
+	if type(n) ~= "number" or isSecret(n) then return 0 end
+	return n
+end
+
 function ns.CrestText()
 	-- (none found yet: currency data may still be loading; look again a minute later)
 	if not crestID or (not next(crestID) and GetTime() - lastFind > 60) then findCrests() end

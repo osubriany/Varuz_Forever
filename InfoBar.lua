@@ -805,9 +805,14 @@ for _, e in ipairs({
 	pcall(ev.RegisterEvent, ev, e)
 end
 ev:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player")
+-- Item data loads arrive by the hundred (opening a bag, an upgrade, a
+-- vendor): one full update a moment after the burst, not one per event.
+local updatePending = false
 ev:SetScript("OnEvent", function(self, event)
-	if event == "PLAYER_LOGIN" then place() end
-	update(true)
+	if event == "PLAYER_LOGIN" then place() update(true) return end
+	if updatePending then return end
+	updatePending = true
+	C_Timer.After(0.25, function() updatePending = false update(true) end)
 end)
 
 local elapsed, stepElapsed = 0, 0

@@ -82,6 +82,7 @@ ns.GearAdvisorProfiles[253] = {
 		[8] = { { name = "Lynx's Dexterity", match = "Lynx", noDps = true } },
 	},
 	upgradeStep = 3,       -- item levels per upgrade step (estimate)
+	crestsPerStep = 20,    -- crests one upgrade rank costs (Midnight Season 1)
 
 	-- Known items, by item ID. share: what the effect alone is worth (as a
 	-- share of DPS) at refIlvl. The item's own stats are scored separately.

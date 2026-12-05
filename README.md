@@ -14,17 +14,18 @@ Type `/varuz` in game to turn features on or off. `/varuz help` lists every comm
 
 ## Bag window
 
-Your bags are sorted into five sections:
+Your bags are sorted into six sections:
 
 | Section | Groups |
 |---|---|
 | Junk | Grays and anything you marked as junk |
 | General | Perma, Quest, Toys, Container, Keys, Housing, Misc, Other |
 | Gear | Gear, Crafted, Warband (Warbound until equipped), BoE |
+| Gear to sell | Gear marked Sell |
 | Prep | Food, Potions, Consumable |
 | Profession | Cooking, Herb, Leather, Ores, Cloth and the rest |
 
-Things you can click to collect are marked **Learn**: toys, housing decor, cosmetic appearances, ensembles, mounts, pets, and recipes you can use. Ones you already have that no vendor buys are marked **Delete**.
+Things you can click to collect are marked **Learn**: toys, housing decor, cosmetic appearances, ensembles, mounts, pets, recipes you can use, and profession knowledge you can study. Ones you already have that no vendor buys are marked **Delete**.
 
 A soulbound piece of gear is marked **Sell**, with a gold coin, when you already own enough gear for that slot on a better upgrade track (Explorer < Adventurer < Veteran < Champion < Hero < Myth). Rings, trinkets and one-handers need two better ones; other slots need one. Pieces saved in an equipment set are never marked.
 
@@ -35,15 +36,45 @@ At a banker, a Bank / Warband button picks the side you're moving items to:
 
 The bag window switches itself off while Baganator is loaded.
 
+The bottom line shows your gold and the upgrade crests you can still spend: a tier shows while something you wear is on that track and not fully upgraded.
+
+## Waypoints
+
+Varuz Forever replaces the game's small tracking marker. It works for quests, map pins, VAchieve steps, your corpse and rares.
+
+- **Far away:** a beam of light, a diamond with the target's icon, the distance, and an arrival time at your current pace.
+- **Close by:** a label with the target's name and what to do there ("Ready for turn-in", the current objective, the VAchieve step, or X/Y for a map pin), plus chevrons pointing at the spot.
+- **Off screen:** an arrow near the middle of the screen points to it.
+
+The marker colors match the target: grey for quests in progress, gold when ready to turn in, purple for important quests, blue for repeatable and world quests, teal for VAchieve steps.
+
+It hides inside the quest's own area and when you're at the spot. Right-click the far marker or the off-screen arrow to stop tracking.
+
+`/way x y [name]`, `/way #mapID x y` and `/way Zone Name x y` set a map pin (TomTom's format; TomTom keeps `/way` when it's loaded). Map pins you reach clear themselves, and new pins are tracked right away.
+
+The options are under Travel in `/varuz`: off-screen arrow, sounds, clearing on arrival, tracking new pins, fading in combat, and hiding VAchieve's own arrow. `/varuz waypoint scale 1.2` and `/varuz waypoint near 60` set the size and the label distance.
+
+## Auction sell list
+
+On the Auction House Sell tab, a panel to the right lists everything in your bags you can auction, most valuable first.
+
+- Click an item to put it in the sell frame at its full quantity. Shift-click puts in just one.
+- Right-click an item to skip it. The "Skipped (N)" button at the bottom lists skipped items; click one there to bring it back.
+- The lowest price the auction house showed you is remembered, with its age. The list warns when a vendor pays more.
+- After you post, the next item goes into the sell frame by itself. Turn this off with "Next after posting".
+
+Posting stays with Blizzard's own Post button.
+
 ## GearAdvisor
 
 `/varuz gear` opens it. It works out two best sets from what you wear and carry: one for single-target raid bosses and one for AoE (Mythic+ and cleave bosses). It lists each swap with its gain.
 
 - Scores: estimated DPS from SimC stat weights, with the game's own diminishing returns on secondary stats. Tier 2/4-piece, the 2-embellishment cap, sockets and trinket effects are included.
+- Upgrades you can pay for count: every piece on an upgrade track, worn or in your bags, is also weighed upgraded as far as the crests you hold allow (20 crests a rank, of the track's own tier). A bag piece that beats what you wear once upgraded is suggested with its cost, and "Spend your crests on" lists the worn pieces worth upgrading. `/varuz gear crests off` weighs pieces as they are.
 - Tooltips say which set an item is an upgrade for, keep (and why), or not needed. Bags show a green arrow on upgrades for either set.
 - **Equip and save** puts a set on and saves it as the equipment set "Varuz Single Target" or "Varuz AoE", so the equipment manager can swap them with one click.
 - Switching talent loadouts suggests the matching set: names with "AoE", "M+", "Mythic", "Dungeon" or "Cleave" mean AoE; "ST", "Single", "Boss" or "Raid" mean single target. Tag any other loadout with `/varuz gear loadout st` or `aoe`. A Mythic+ key suggests the AoE set. `/varuz gear auto on` equips it for you, out of combat.
-- The window has three views: the set, every item you own for each slot (ranked, with why), and which piece to upgrade first.
+- The window opens on a verdict: how much the set on view gains over what you wear, with one button to equip it all (or save it). Below it, three views: **Plan** (pieces to swap in, crests to spend, gems and enchants, stats), **Every slot** (everything you own for each slot, ranked, with why) and **Upgrade order** (which piece to upgrade first). Each item is a row: hover it for its tooltip and why it scores what it does, shift-click to link it, and **Equip** puts on just that piece. The **?** button explains how it decides.
 - Character sheet: an arrow on each slot a set would change (green for the set on view, yellow for the other); hover it for the options. A GearAdvisor button sits by the weapon slot.
 - Quest reward choices, Great Vault rewards and Adventure Guide loot show their gain for both sets. The Item Upgrade window gets an "upgrade first" list.
 - A new upgrade in your bags is announced in chat.

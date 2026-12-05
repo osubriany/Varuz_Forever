@@ -1,6 +1,7 @@
 -- Bag marks for collections and duplicate gear, used by BagWindow.lua.
 --   ns.BagLearnMark(itemID, link, c) -> "learn" | "delete" | nil
 --     learn:  click it to add it to a collection (cosmetic appearance,
+--             profession knowledge you can study,
 --             ensemble, mount, pet, recipe you can use)
 --     delete: you already have it and no vendor buys it
 --   ns.BagLowerCopy(itemID, link, c) -> true when you already own enough gear
@@ -99,6 +100,9 @@ function ns.BagLearnMark(id, link, c)
 		local spell = safe(getSpell, id)
 		if (spell ~= nil and not isSecret(spell)) or (classID == 4 and subclassID == 5) then return "learn" end
 	end
+	-- Profession knowledge ("Use: Study to increase your ... Knowledge by 2"):
+	-- red means not your profession or too low, so no mark.
+	if c.knowledge and not c.red then return "learn" end
 	-- Recipes: red means another profession or too low a skill, so no mark.
 	if classID == 9 then
 		if c.known then return verdict(true, c) end

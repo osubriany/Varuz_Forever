@@ -302,7 +302,10 @@ end
 -------------------------------------------------------------------------------
 local stateCache = {}
 local zoneCache = {}
-function ns:InvalidateState() wipe(stateCache) end
+-- TaskState answers, kept for one frame: a window refresh asks about every
+-- step several times over (scope, strip, Ongoing tab)
+local tsMemo, tsFrame = {}, -1
+function ns:InvalidateState() wipe(stateCache) wipe(tsMemo) end
 -- the per-zone checklist rows only change when achievements/criteria are earned
 function ns:InvalidateZoneAch() wipe(zoneCache) end
 
@@ -311,7 +314,9 @@ function ns:InvalidateZoneAch() wipe(zoneCache) end
 function ns:ZoneAchievements(stop)
     if not stop or not stop.cats then return {} end
     local cached = zoneCache[stop.key]
-    if cached and GetTime() - (cached.at or 0) < 60 then return cached end
+    -- earning anything clears this (InvalidateZoneAch), so it can live long:
+    -- rebuilding it walks every achievement category (~90 ms)
+    if cached and GetTime() - (cached.at or 0) < 900 then return cached end
     local want = {}
     for _, n in ipairs(stop.cats) do want[norm(n)] = true end
     local covered = {}
@@ -693,7 +698,20 @@ end
 
 -- Why a task is (not) in the route. Returns state string.
 --  "done" "snoozed" "locked" "waiting" "nopos" "route"
+local taskStateNow
 function ns:TaskState(t)
+    local now = GetTime()
+    if now ~= tsFrame then wipe(tsMemo) tsFrame = now end
+    local v = tsMemo[t.id]
+    if v == nil then
+        v = taskStateNow(self, t)
+        tsMemo[t.id] = v
+    end
+    return v
+end
+function ns:ForgetTaskState(id) tsMemo[id] = nil end
+
+taskStateNow = function(self, t)
     if self:IsDone(t) then return "done" end
     if self:IsSnoozed(t) then return "snoozed" end
     if t.chain then self:ChainStep(t) end
@@ -917,20 +935,26 @@ function ns:ActiveStop()
     local s = map and self:StopForMap(map)
     if s then return s end
     -- Not in a route zone: pick the stop whose hub is closest and still has work.
+    -- (Asked several times per refresh: the answer is kept 5 seconds per map.)
+    local now = GetTime()
+    local ac = self._activeStopCache
+    if ac and ac.map == map and now - ac.at < 5 then return ac.stop end
     local ppos = self:PlayerPos()
     local best, bestD
+    local left = {}
+    for _, t in ipairs(self.Tasks) do
+        if t.stop and self:TaskState(t) == "route" then left[t.stop] = (left[t.stop] or 0) + 1 end
+    end
     for _, st in ipairs(self.Stops) do
-        local left = 0
-        for _, t in ipairs(self.Tasks) do
-            if t.stop == st.key and self:TaskState(t) == "route" then left = left + 1 end
-        end
-        if left > 0 and st.hub then
+        if (left[st.key] or 0) > 0 and st.hub then
             local d = ppos and self.Dist(ppos, self:WorldPos(st.hub[1], st.hub[2], st.hub[3])) or (st.index * 1e6)
             d = d or (1e7 + st.index)
             if not bestD or d < bestD then best, bestD = st, d end
         end
     end
-    return best or self.Stops[1]
+    best = best or self.Stops[1]
+    self._activeStopCache = { map = map, at = now, stop = best }
+    return best
 end
 
 function ns:ScopeLabel()
@@ -1212,10 +1236,12 @@ function ns:RecheckRouteState()
     for _, nd in ipairs(self.route) do
         local t = nd.task
         stateCache[t.id] = nil
+        tsMemo[t.id] = nil
         if self:IsDone(t) then changed = true end
     end
     for _, t in ipairs(self.condTasks) do
         stateCache[t.id] = nil
+        tsMemo[t.id] = nil
         local st = self:TaskState(t)
         if self.condState[t.id] ~= st then
             if self.condState[t.id] ~= nil then changed = true end
@@ -1274,6 +1300,7 @@ function ns:OnTick(elapsed)
         if n then
             self:SyncObjectives(n.task)
             stateCache[n.task.id] = nil
+            tsMemo[n.task.id] = nil
             if self:IsDone(n.task) then
                 self:Sound("IG_QUEST_LIST_COMPLETE")
                 if self.pinned == n.task.id then self.pinned = nil end

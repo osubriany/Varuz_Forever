@@ -128,7 +128,7 @@ local FEATURES = {
 	{ key = "xp", short = "compact XP display", label = "XP readout", desc = "Small draggable XP % with rested XP, time to level and tooltip (replaces the XP bar). Hidden at max level", reload = true },
 	{ key = "restedWatch", short = "full rested alerts", label = "Rested XP watch", desc = "Remembers each character's rested XP and whether it logged out resting. At login: a note when this character's rested XP is full, and which of your other characters should be full by now. /varuz rested lists them all" },
 	{ key = "infoBar", short = "location, gold, bags", label = "Info bar", desc = "One line you can drag: where you are, gold, bag space and gear durability. Travel opens a second line with steps, yards swum, yards mounted, and jumps (kept for this character). Mining and Herbalism, once learned, open a count of each ore or herb in your bags. Ctrl+click a line to paste it into chat" },
-	{ key = "questTracker", short = "ready first, by level", label = "Quest list", desc = "Replaces the game's objective tracker with Zyde's list (the game's tracker only shows dungeon, delve and scenario objectives while this is on): quests ready to turn in, then this zone, then other zones folded away. The mark on each heading cycles that list: nearest, highest level, lowest level. Finished objective lines are hidden, each quest has a level badge, and it dims in a fight. Click a quest to follow it, right-click to open it, shift-click to link it. World quests and bonus objectives you're in (and world quests you watch) get their own group on top with progress and time left. Quest items get a click button beside the quest, timed quests show the time left, and a finished auto-complete quest completes with a click. Scenarios, achievements and professions stay in the game's tracker, which sits just below this list. Off while Kaliel's Tracker is loaded", conflict = "!KalielsTracker", reload = true },
+	{ key = "questTracker", short = "this zone first, by level", label = "Quest list", desc = "Replaces the game's objective tracker with Zyde's list (the game's tracker only shows dungeon, delve and scenario objectives while this is on): this zone, then other zones folded away; finished quests stay in their zone's list, marked Ready to turn in. The mark on each heading cycles that list: nearest, highest level, lowest level. Finished objective lines are hidden, each quest has a level badge, and it dims in a fight. Click a quest to follow it, right-click to open it, shift-click to link it. World quests and bonus objectives you're in (and world quests you watch) get their own group on top with progress and time left. Quest items get a click button beside the quest, timed quests show the time left, and a finished auto-complete quest completes with a click. Scenarios, achievements and professions stay in the game's tracker, which sits just below this list. Off while Kaliel's Tracker is loaded", conflict = "!KalielsTracker", reload = true },
 	{ key = "hideBars", short = "cleaner action bars", label = "Hide Blizzard bar art", desc = "Hides the action bar art and the bag bar", reload = true },
 	{ key = "hideMicroMenu", short = "game menu buttons", label = "Hide micro menu", desc = "Hides the row of small game menu buttons (character, spellbook, talents, quest log...). Their keybinds still work", reload = true, defaultOff = true },
 	{ key = "barTidy", short = "short keys, no empty slots", label = "Tidy action bars", desc = "Short keybind labels on action buttons (a-1 becomes A1, Mouse Button 4 becomes M4) and empty slots hidden - they show again while you drag a spell or item" },
@@ -146,12 +146,20 @@ local FEATURES = {
 	{ key = "sellJunk", short = "grays sold for you", label = "Sell junk at vendors", desc = "When you talk to a vendor, every gray item, and anything you marked as junk, that's worth something is sold for you (never Perma items), and chat says how much you got. They can be bought back from the vendor" },
 	{ key = "lootFeed", short = "loot beside you", label = "Loot beside you", desc = "What you loot shows left of your character for a few seconds (+3 Bismuth), fading in and out, with your coin too. More of the same item adds to its line. Quest items are gold with a !. Shift-drag a line to move them" },
 	{ key = "fastLoot", short = "take it all at once", label = "Fast loot", desc = "When a loot window opens, everything in it is taken at once. The window stays only when your bags are full or an item needs you to confirm. Hold Shift while looting to get the normal window" },
+	{ key = "auctionSell", short = "what to sell, one click", label = "Auction sell list", desc = "On the Auction House's Sell tab, a panel to the right lists everything in your bags you can auction, most valuable first. Click one to put it in the sell frame at its full quantity (Shift-click: one). Prices the auction house showed you are remembered, with their age, and the list says when a vendor pays more. After you post, the next item goes in by itself. Right-click to hide an item from the list" },
 	{ key = "autoRepair", short = "repair at vendors", label = "Auto repair", desc = "When you open a vendor that repairs, your damaged gear is repaired. Guild funds first, under this, pays from the guild bank", defaultOff = true },
 	{ key = "guildRepair", short = "guild bank pays", label = "Guild funds first", desc = "Under Auto repair. Repair with guild bank funds when that repair is available. If it isn't, your own gold is used. If the guild can't cover the bill, your gold is left alone", defaultOff = true },
 	-- Travel
 	{ key = "mapNotes", short = "alt-click to mark", label = "Map markers", desc = "Your own named markers on the world map, kept between sessions. Alt-click the map to drop one and name it, alt-click a marker to remove it, right-click to rename it" },
 	{ key = "mapShare", short = "markers from the guild", label = "Guild markers", desc = "Every 15 minutes your map markers go out on the guild addon channel. Other people's markers are added to your map. Off: yours are not sent and theirs are not added" },
 	{ key = "flight", short = "skip flight chat", label = "Flight master shortcut", desc = "Flight masters open the map directly (hold Shift to talk)" },
+	{ key = "waypoint", short = "a beam to what you track", label = "Waypoints", desc = "In place of the game's small tracking marker: far away, a beam of light with the target's icon, the distance and when you'll get there; close by, a label with its name and what to do there (Ready for turn-in, the objective, VAchieve's step, X/Y for a map pin). Works for quests, map pins, VAchieve steps, your corpse and rares. Right-click it to stop tracking. /way x y [name] sets a map pin (TomTom's format; TomTom keeps /way when it's loaded). /varuz waypoint scale or near to size it" },
+	{ key = "waypointNavigator", short = "arrow when off screen", label = "Off-screen arrow", desc = "Under Waypoints. When what you track is behind you or off the screen, an arrow near the middle of the screen points to it" },
+	{ key = "waypointSound", short = "sound when close", label = "Sounds", desc = "Under Waypoints. A sound when you get close, and another when you reach a map pin" },
+	{ key = "waypointClear", short = "pins clear on arrival", label = "Clear pins on arrival", desc = "Under Waypoints. A map pin you reach clears itself (VAchieve's own pins move on by themselves)" },
+	{ key = "waypointAutoTrack", short = "track new pins", label = "Track new pins", desc = "Under Waypoints. A map pin you place, or one from a chat link you click, is tracked right away" },
+	{ key = "waypointCombatFade", short = "faint in fights", label = "Fade in combat", desc = "Under Waypoints. The marker turns faint while you're in combat" },
+	{ key = "waypointHideVAArrow", short = "one arrow, not two", label = "Hide VAchieve's arrow", desc = "Under Waypoints. VAchieve's own arrow stays hidden: its steps show with this marker instead", defaultOff = true },
 	{ key = "flightTimer", short = "time left on flights", label = "Flight timer", desc = "On a flight: a panel near the middle of the screen with where you're going, the time left and a progress bar (drag it to move it; /varuz flighttimer reset puts it back). The flight map's tooltips show each flight's time. Retail has no published times here, so each route is timed on your first flight and known from then on" },
 	{ key = "rares", short = "flash + sound", label = "Rare announcer", desc = "When a rare or rare elite shows up (on a nameplate, as your target or mouseover, or on the minimap), its name flashes on screen, a line goes to chat and a sound plays. Each rare is announced once per 5 minutes. Rares you've just seen come first for the quest mob target key" },
 	{ key = "questMobKey", short = "a key targets them", label = "Quest mob target key", desc = "A key targets the nearest enemy you still need for a quest objective, or a rare you've just seen (Keybindings > Varuz Forever: Target nearest quest mob or rare; Shift-T on first login if it was free). It reads the nameplates near you, so enemy nameplates must be on. The list is rebuilt out of a fight only" },
@@ -633,13 +641,14 @@ local CATEGORIES = {
 	} },
 	{ "Bags & loot", {
 		{ "bagWindow", children = { "bagOrder" }, choosers = { "bagStacks", "bankStacks" } },
-		"sellJunk", "lootFeed", "fastLoot",
+		"sellJunk", "auctionSell", "lootFeed", "fastLoot",
 		{ "autoRepair", children = { "guildRepair" } },
 	} },
 	{ "Groups", {
 		"markerWheel", "guildRoster",
 	} },
 	{ "Travel", {
+		{ "waypoint", children = { "waypointNavigator", "waypointSound", "waypointClear", "waypointAutoTrack", "waypointCombatFade", "waypointHideVAArrow" } },
 		"mapNotes", "mapShare", "flight", "flightTimer", "tracking", "fishing", "npcKeys", "rares", "questMobKey",
 		{ "mounts", children = {}, button = { label = "Choose", click = function() if ns.Mounts then ns.Mounts.Toggle() end end } },
 	} },
@@ -653,6 +662,8 @@ local CHILD_LABEL = {
 	hideBars = "Hide bar art", hideMicroMenu = "Hide micro menu", barTidy = "Tidy keys & slots",
 	chatSkin = "Flat look", chatShort = "Short names", chatWhisper = "Whisper alert",
 	restedWatch = "Rested XP watch", guildRepair = "Guild funds first", bagOrder = "Bag order",
+	waypointNavigator = "Off-screen arrow", waypointSound = "Sounds", waypointClear = "Clear pins on arrival",
+	waypointAutoTrack = "Track new pins", waypointCombatFade = "Fade in combat", waypointHideVAArrow = "Hide VAchieve's arrow",
 }
 
 -- Bags / bank: Combined (one tile per item) or Each slot.
@@ -1110,6 +1121,7 @@ ns.VaruzCommands = {
 	{ cmd = "/varuz resetxp", about = "Move the XP readout back to the top of the screen." },
 	{ cmd = "/varuz rested", about = "Every character's rested XP, resting or not, and how long until it's full." },
 	{ cmd = "/varuz bank", about = "Open the bank from your last visit. At a banker this opens the real bank. Your bags stay open." },
+	{ cmd = "/varuz waypoint", about = "Waypoint marker size and label distance: /varuz waypoint scale 1.2, /varuz waypoint near 60. /way x y [name] sets a map pin." },
 	{ cmd = "/varuz perf", about = "Which part of Varuz Forever was slowest since login (for stutter reports). /varuz perf reset clears it." },
 	{ cmd = "/varuz errors", about = "Show the last Lua errors from any addon, even with error pop-ups turned off." },
 	{ cmd = "/varuz minimapreset", about = "Put the minimap back in the top-right corner." },
@@ -1207,6 +1219,8 @@ SlashCmdList.VARUZFOREVER = function(msg)
 		print(P .. "XP display moved back to the top of the screen")
 	elseif msg:match("^gear") then
 		if ns.GearCommand then ns.GearCommand(msg:match("^gear%s*(.*)$")) end
+	elseif msg:match("^waypoint") then
+		if ns.Waypoint then ns.Waypoint.Command(msg:match("^waypoint%s*(.*)$")) end
 	elseif msg:match("^flighttimer") then
 		if ns.FlightTimerCommand then ns.FlightTimerCommand(msg:match("^flighttimer%s+(%S+)")) end
 	elseif msg:match("^questheight") then

@@ -39,6 +39,7 @@ QuestTracker.lua
 Rares.lua
 QuestMobKey.lua
 FlightTimer.lua
+Waypoint.lua
 
 # Bags (phase 5, brought forward)
 # GearAdvisor (retail; Beast Mastery Hunter first)
@@ -49,6 +50,7 @@ GearAdvisor\Hooks.lua
 BagLearn.lua
 BagCrests.lua
 BagWindow.lua
+AuctionSell.lua
 
 # Phase 2: frames
 UnitFrames.lua

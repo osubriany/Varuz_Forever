@@ -450,7 +450,77 @@ end
 -- Scratch tables, reused by every scoreSet call (a solve makes thousands of
 -- calls; fresh tables each time were 10-20 MB of garbage and a long hitch).
 -- The returned rating table is scratch too: copy it to keep it.
-local S_R, S_SETS, S_UNI, S_ALL, S_CNT = {}, {}, {}, {}, {}
+local S_R, S_SETS, S_UNI, S_ALL, S_CNT, S_SPEND = {}, {}, {}, {}, {}, {}
+
+---------------------------------------------------------------------------
+-- Upgrades you can pay for. A piece on an upgrade track is also tried as if
+-- upgraded with the crests you hold (each rank costs crests of its track's
+-- tier: a Hero 2/6 piece takes Hero crests), so a bag piece that would pass
+-- what you wear once upgraded is suggested, with its cost. One set can't
+-- spend more crests of a tier than you have.
+---------------------------------------------------------------------------
+local crestBudget = {} -- tier -> crests held, read when a solve starts
+-- item levels above rank 1 on a 6-rank track (Midnight: 246/250/253/256/259/263)
+local UP_OFF = { 0, 4, 7, 10, 13, 17 }
+local function upgradeIlvls(it, steps, p)
+	local a, b = UP_OFF[it.upCur or 0], UP_OFF[(it.upCur or 0) + steps]
+	if it.upMax == #UP_OFF and a and b then return b - a end
+	return steps * (p.upgradeStep or 3)
+end
+-- a copy of a read item with its stats and effects grown by `grow`
+local function grownCopy(it, grow)
+	local up = {}
+	for k, v in pairs(it) do up[k] = v end
+	up.agi, up.wdps = it.agi * grow, it.wdps * grow
+	up.r = {}
+	for s, v in pairs(it.r) do up.r[s] = v * grow end
+	up.flat, up.flatAoe = it.flat * grow, it.flatAoe * grow
+	up.procs = {}
+	for i, e in ipairs(it.procs) do
+		local e2 = {}
+		for k, v in pairs(e) do e2[k] = v end
+		if e2.amount then e2.amount = e2.amount * grow end
+		if e2.others then e2.others = e2.others * grow end
+		up.procs[i] = e2
+	end
+	return up
+end
+GA.GrownCopy = grownCopy
+-- `it` upgraded `steps` ranks: stats and effects grow ~1.2% per item level
+local function upgradedCopy(it, steps, p)
+	local d = upgradeIlvls(it, steps, p)
+	local up = grownCopy(it, 1.012 ^ d)
+	up.base = it
+	up.ilvl = (it.ilvl or 0) + d
+	up.upCur = it.upCur + steps
+	up.up = { steps = steps, cost = steps * (p.crestsPerStep or 20), tier = it.trackName, ilvl = up.ilvl,
+		rank = up.upCur, max = it.upMax }
+	return up
+end
+-- the upgraded versions of one candidate you can afford, rank by rank
+local function upgradeVariants(out, c, p)
+	local it = c.it
+	if not (it.upCur and it.upMax and it.upCur < it.upMax and it.trackName) then return end
+	local per = p.crestsPerStep or 20
+	local can = math.min(it.upMax - it.upCur, math.floor((crestBudget[it.trackName] or 0) / per))
+	for s = 1, can do
+		out[#out + 1] = { it = upgradedCopy(it, s, p), bag = c.bag, slot = c.slot, worn = c.worn, key = c.key }
+	end
+end
+local function readCrestBudget()
+	wipe(crestBudget)
+	if db().crests == false or not ns.CrestCount then return end
+	for _, tier in ipairs({ "Adventurer", "Veteran", "Champion", "Hero", "Myth" }) do
+		crestBudget[tier] = ns.CrestCount(tier)
+	end
+end
+-- a short fingerprint of what you hold, to notice when it changes
+local function crestSig()
+	if not ns.CrestCount then return "" end
+	local t = {}
+	for _, tier in ipairs({ "Adventurer", "Veteran", "Champion", "Hero", "Myth" }) do t[#t + 1] = ns.CrestCount(tier) end
+	return table.concat(t, ":")
+end
 local function copyR(r) return { crit = r.crit, haste = r.haste, mastery = r.mastery, vers = r.vers } end
 -- The background solve yields when its slice of a frame is used up.
 local solver, sliceStart, calls = nil, 0, 0
@@ -472,7 +542,13 @@ local function scoreSet(set)
 	local r = S_R
 	r.crit, r.haste, r.mastery, r.vers = other.crit or 0, other.haste or 0, other.mastery or 0, other.vers or 0
 	local sets, uniques = wipe(S_SETS), wipe(S_UNI)
+	local spend = wipe(S_SPEND)
 	for slot, it in pairs(set) do
+		if it.up then
+			local tier = it.up.tier
+			spend[tier] = (spend[tier] or 0) + it.up.cost
+			if spend[tier] > (crestBudget[tier] or 0) then return -math.huge end
+		end
 		agi = agi + it.agi
 		if slot == 16 then wdps = wdps + it.wdps end
 		sockets = sockets + it.sockets
@@ -575,7 +651,7 @@ local dirty = true
 local newUpgrades -- (below)
 local finish -- (below: gems and enchants)
 
-local function solve(mode, wornSet, pool)
+local function solve(mode, wornSet, pool, upgraded)
 	local p = GA.Profile()
 	scoring = mode
 	-- the working set: slot -> candidate ({it, bag, slot, key} or worn {it, worn = slot})
@@ -597,6 +673,7 @@ local function solve(mode, wornSet, pool)
 	local all = {}
 	for _, c in ipairs(pool) do all[#all + 1] = c end
 	for _, c in pairs(cur) do all[#all + 1] = c end
+	for _, c in ipairs(upgraded or {}) do all[#all + 1] = c end
 	local function climb()
 		for _ = 1, 40 do
 			local gain, move = 0, nil
@@ -650,6 +727,20 @@ local function solve(mode, wornSet, pool)
 			swaps[#swaps + 1] = { slot = slot, cand = c, from = wornSet[slot], gain = best - without }
 		end
 	end
+	-- crests to spend: every piece of the best set it picked upgraded, and
+	-- what the upgrade alone adds
+	local spend = {}
+	for _, slot in ipairs(SLOTS) do
+		local c = cur[slot]
+		if c and c.it.up then
+			local single = {}
+			for s, cc in pairs(cur) do single[s] = cc end
+			single[slot] = { it = c.it.base, key = c.key }
+			local without = scoreSet(setOf(single))
+			spend[#spend + 1] = { slot = slot, cand = c, up = c.it.up, worn = c.worn == slot,
+				gain = without == -math.huge and 0 or best - without }
+		end
+	end
 	-- keep / sell: each bag item's value swapped into this mode's best set
 	local keep = {}
 	local NEED = { [11] = 2, [13] = 2 }
@@ -701,7 +792,7 @@ local function solve(mode, wornSet, pool)
 	rWorn = copyR(rWorn)
 	scoring = nil
 	return { mode = mode, best = cur, score = best, wornScore = wornScore, tierBest = tierBest, tierWorn = tierWorn,
-		rBest = rBest, rWorn = rWorn, swaps = swaps, keep = keep, at = GetTime(), profile = p }
+		rBest = rBest, rWorn = rWorn, swaps = swaps, spend = spend, keep = keep, at = GetTime(), profile = p }
 end
 
 local function solveAll()
@@ -710,8 +801,15 @@ local function solveAll()
 	local wornSet = worn()
 	measureOther(wornSet)
 	local pool = candidates()
+	-- the same pieces upgraded with the crests you hold (worn ones too, so a
+	-- bag piece only wins when it beats what you wear upgraded the same way)
+	readCrestBudget()
+	local upgraded = {}
+	local p = GA.Profile()
+	for _, c in ipairs(pool) do upgradeVariants(upgraded, c, p) end
+	for slot, it in pairs(wornSet) do upgradeVariants(upgraded, { it = it, worn = slot, key = "w" .. slot }, p) end
 	for _, mode in ipairs(MODES) do
-		res[mode] = solve(mode, wornSet, pool)
+		res[mode] = solve(mode, wornSet, pool, upgraded)
 		res[mode].pool, res[mode].worn = pool, wornSet
 		local ok, err = pcall(finish, mode, res[mode], wornSet)
 		if not ok then geterrorhandler()(err) end
@@ -764,7 +862,7 @@ function GA.Placement(it)
 	local out = {}
 	for mode, r in pairs(all) do
 		for slot, c in pairs(r.best) do
-			if c.it == it then
+			if c.it == it or c.it.base == it then
 				local gain
 				for _, sw in ipairs(r.swaps) do if sw.cand == c then gain = sw.gain end end
 				out[mode] = { slot = slot, worn = c.worn == slot, gain = gain }
@@ -919,20 +1017,8 @@ function GA.UpgradeOptions(mode)
 	for slot, c in pairs(r.best) do
 		local it = c.it
 		if it.upCur and it.upMax and it.upCur < it.upMax then
-			local up = {}
-			for k, v in pairs(it) do up[k] = v end
-			up.agi, up.wdps = it.agi * grow, it.wdps * grow
-			up.r = {}
-			for s, v in pairs(it.r) do up.r[s] = v * grow end
-			up.flat, up.flatAoe = it.flat * grow, it.flatAoe * grow
-			up.procs = {}
-			for i, e in ipairs(it.procs) do
-				local e2 = {}
-				for k, v in pairs(e) do e2[k] = v end
-				if e2.amount then e2.amount = e2.amount * grow end
-				if e2.others then e2.others = e2.others * grow end
-				up.procs[i] = e2
-			end
+			local up = grownCopy(it, grow)
+			up.up = nil -- one step on top of what's planned: not charged against crests
 			local set = {}
 			for s, cc in pairs(r.best) do set[s] = cc.it end
 			set[slot] = up
@@ -1177,7 +1263,7 @@ GA.Finish = finish
 function GA.TodoFor(it, mode)
 	local r = results[mode or GA.ViewMode()]
 	local out = {}
-	for _, t in ipairs(r and r.todo or {}) do if t.it == it then out[#out + 1] = t end end
+	for _, t in ipairs(r and r.todo or {}) do if t.it == it or t.it.base == it then out[#out + 1] = t end end
 	return out
 end
 
@@ -1229,7 +1315,7 @@ end
 -- (equipping a set fires a burst of events; one solve after the last).
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "BAG_UPDATE_DELAYED", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_SPECIALIZATION_CHANGED",
-	"PLAYER_LEVEL_UP", "PLAYER_ENTERING_WORLD" }) do
+	"PLAYER_LEVEL_UP", "PLAYER_ENTERING_WORLD", "CURRENCY_DISPLAY_UPDATE" }) do
 	pcall(ev.RegisterEvent, ev, e)
 end
 local lastEvent, waiting = 0, false
@@ -1239,7 +1325,16 @@ local function settle()
 	if InCombatLockdown() then return end -- the next question after the fight starts it
 	startSolve()
 end
+local lastCrests
 ev:SetScript("OnEvent", function(_, event)
+	if event == "CURRENCY_DISPLAY_UPDATE" then
+		-- only crests matter here, and only a change in how many you hold
+		local sig = crestSig()
+		if sig == lastCrests then return end
+		local first = lastCrests == nil
+		lastCrests = sig
+		if first then return end
+	end
 	if event == "PLAYER_SPECIALIZATION_CHANGED" or event == "PLAYER_LEVEL_UP" then wipe(items) wipe(weightCache) end
 	dirty = true
 	lastEvent = GetTime()

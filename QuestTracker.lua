@@ -1,6 +1,7 @@
 -- Varuz_Forever: a tidier quest list (from Zyde Forever's quest tracker).
---   Ready to turn in  - finished quests, by level
 --   This zone         - quests with an objective here, by level
+--                       (finished ones stay in their zone's list, marked
+--                       "Ready to turn in")
 --   Other zones       - everything else, folded away (click the heading)
 -- The mark on a heading cycles that list: nearest, highest level, lowest level.
 -- Finished objective lines are hidden; only what's left to do shows.
@@ -180,9 +181,10 @@ local function readLog()
 			end
 		end
 	end
-	local groups = { area = {}, ready = {}, here = {}, other = {} }
+	local groups = { area = {}, here = {}, other = {} }
 	for _, q in ipairs(quests) do
-		local g = q.ready and groups.ready or (q.here and groups.here or groups.other)
+		-- finished quests stay with the rest of their zone's quests
+		local g = q.here and groups.here or groups.other
 		g[#g + 1] = q
 	end
 	readTasks(groups.area)
@@ -644,7 +646,6 @@ end
 
 local GROUPS = {
 	{ key = "area", label = "World quests & bonus", color = { 0.4, 0.75, 1 } },
-	{ key = "ready", label = "Ready to turn in", color = { 0.4, 1, 0.4 } },
 	{ key = "here", label = "This zone", color = { 1, 0.82, 0 } },
 	{ key = "other", label = "Other zones", color = { 0.7, 0.7, 0.7 }, foldByDefault = true },
 }
@@ -740,6 +741,17 @@ refresh = function()
 							fs:Show()
 							ly = ly - math.max(lineH, math.ceil(fs:GetStringHeight()) + 1)
 						end
+					end
+					if q.ready and q.questID and q.questID > 0 then
+						-- finished: one green line instead of the objectives
+						shown = shown + 1
+						local fs = lineOf(r, shown)
+						fs:ClearAllPoints()
+						fs:SetPoint("TOPLEFT", r, "TOPLEFT", Q(20) + 16, ly)
+						fs:SetWidth(lineW)
+						fs:SetText("|cff66ff66- Ready to turn in|r")
+						fs:Show()
+						ly = ly - lineH
 					end
 					for j = shown + 1, #r.lines do r.lines[j]:Hide() end
 					local height = -ly + 4

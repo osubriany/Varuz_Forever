@@ -126,7 +126,10 @@ function Arrow:Refresh()
     -- by default the arrow follows the main window: hidden with it, back with it
     local windowOK = (ns.db.arrow.withWindow == false)
         or (ns.UI and ns.UI.frame and ns.UI.frame:IsShown())
-    if ns.db.arrow.shown and t and windowOK then self.frame:Show() else self.frame:Hide() end
+    -- Varuz's waypoint marker can stand in for it (Waypoints > Hide VAchieve's arrow)
+    local F = varuz.F
+    local replaced = F and F("waypoint") and F("waypointHideVAArrow")
+    if ns.db.arrow.shown and t and windowOK and not replaced then self.frame:Show() else self.frame:Hide() end
     self.frame:SetScale(ns.db.arrow.scale or 1)
 end
 

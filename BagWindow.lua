@@ -442,6 +442,7 @@ local COLLECT = {
 	newLook = TRANSMOGRIFY_TOOLTIP_APPEARANCE_UNKNOWN or "You haven't collected this appearance",
 	known = ITEM_SPELL_KNOWN or "Already known",
 	cosmetic = ITEM_COSMETIC or "Cosmetic",
+	use = ITEM_SPELL_TRIGGER_ONUSE or "Use:",
 	-- "Equipment Sets: %s": part of a saved set, never marked Sell
 	inSet = "^" .. (EQUIPMENT_SETS or "Equipment Sets: %s"):gsub("%%s.*", ""),
 }
@@ -486,6 +487,8 @@ function scan(bag, slot, info)
 				if text == COLLECT.newLook then c.newLook = true end
 				if text == COLLECT.known then c.known = true end
 				if text == COLLECT.cosmetic then c.cosmetic = true end
+				-- "Use: Study to increase your Midnight Leatherworking Knowledge by 2."
+				if text:find("Knowledge by %d") and text:find("^" .. COLLECT.use) then c.knowledge = true end
 				if text:find(COLLECT.inSet) then c.inSet = true end
 				local track = text:match(COLLECT.track)
 				if track then c.track = track end
@@ -4772,7 +4775,21 @@ ev:SetScript("OnEvent", function(_, event, isLogin, isReload)
 		releaseBags()
 		return
 	end
-	if event == "PLAYER_LEVEL_UP" or event == "SKILL_LINES_CHANGED" or event == "PLAYER_EQUIPMENT_CHANGED"
+	if event == "PLAYER_EQUIPMENT_CHANGED" then
+		-- An upgrade or a swap changes what's an upgrade or a sell, which
+		-- only gear shows. Each upgrade used to re-read every tooltip in the
+		-- bags (100-200 ms, 12 MB): now gear only, once per burst.
+		C_Timer.After(0.5, function()
+			local foot = ns.BagFootText and ns.BagFootText(moneyText()) or moneyText()
+			bagsView.win.money:SetText(foot)
+			if bagsView.win.Flow then bagsView.win.Flow() end
+		end)
+		if ev.equipPending then return end
+		ev.equipPending = true
+		C_Timer.After(1.5, function() ev.equipPending = false ns.BagWindowRescan() end)
+		return
+	end
+	if event == "PLAYER_LEVEL_UP" or event == "SKILL_LINES_CHANGED"
 		or event == "LEARNED_SPELL_IN_TAB" or event == "NEW_RECIPE_LEARNED" or event == "TRANSMOG_COLLECTION_UPDATED"
 		or event == "NEW_MOUNT_ADDED" or event == "NEW_PET_ADDED" or event == "NEW_TOY_ADDED" then
 		-- What you can use, and what's an upgrade, may have changed: read the tooltips again.
@@ -4834,4 +4851,8 @@ end
 if ns.PerfWrap then
 	View.Layout = ns.PerfWrap("Bags: sort and lay out", View.Layout)
 	View.Repaint = ns.PerfWrap("Bags: repaint", View.Repaint)
+	-- the parts of a sort, to see which one is slow
+	View.Paint = ns.PerfWrap("Bags: paint one slot", View.Paint)
+	scan = ns.PerfWrap("Bags: read one item (tooltip)", scan)
+	gather = ns.PerfWrap("Bags: gather into sections", gather)
 end
