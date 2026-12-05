@@ -810,6 +810,12 @@ function UI:CreateRouteTab()
     Tooltip(replan, "Re-optimize now", "The route re-plans itself whenever you move ~120 yd, finish/skip a step, or every 30s.")
     local planned = Font(hdr, 10, C.faint, nil, ns.FONT_NARROW)
     planned:SetPoint("RIGHT", replan, "LEFT", -4, 0)
+    -- Completionist: quests in your log and world quests that are up join the route
+    local comp = Button(hdr, "Completionist: off", 116, 18, function() if ns.Completionist then ns.Completionist:Toggle() end end, "ghost")
+    comp:SetPoint("LEFT", hl, "RIGHT", 8, 0)
+    comp.label:SetFont(ns.FONT_NARROW, 11, "")
+    Tooltip(comp, "Completionist", "On: every quest in your log with a map location, and every world quest that is up in these zones, joins the route. The optimizer weaves them in with the achievement steps.")
+    self.compBtn = comp
     planned:SetJustifyH("RIGHT")
     self.plannedLabel = planned
 
@@ -1483,6 +1489,8 @@ function UI:CreateOptionsTab()
     section("ROUTE OPTIMIZER")
     place(Checkbox(page, "Stable target (don't switch for tiny gains)", function() return o.hysteresis end,
         function(v) o.hysteresis = v; replan() end, "Keeps the current target unless a re-plan saves at least 15s or 4%."))
+    place(Checkbox(page, "Completionist: route my quests and world quests too", function() return o.completionist end,
+        function(v) if ns.Completionist then ns.Completionist:Set(v) end end, "Quests in your log (objectives, then the turn-in) and world quests that are up join the route alongside the achievement steps."))
     place(Checkbox(page, "Lock order (only drop finished steps)", function() return o.lock end,
         function(v) o.lock = v; replan() end, "Turns off re-ordering. New steps are still slotted in cheaply."))
     place(Slider(page, "Planning travel speed", 10, 60, 1, function() return o.speed end,
@@ -1545,6 +1553,10 @@ function UI:DoRefresh()
     -- header
     self.scopeBtn.label:SetText(ns:ScopeLabel())
     self.scopeBtn:SetWidth(self.scopeBtn.label:GetStringWidth() + 30)
+    if self.compBtn then
+        local on = ns.Completionist and ns.Completionist:On()
+        self.compBtn:SetLabel(on and "|cff5ce680Completionist: on|r" or "Completionist: off")
+    end
     local ac = ns.db.arrow.shown and C.accent or C.faint
     self.arrowBtn.tex:SetVertexColor(ac[1], ac[2], ac[3])
 
@@ -1552,7 +1564,7 @@ function UI:DoRefresh()
     local tasks, stop = ns:TasksInScope()
     local total, done = 0, 0
     for _, t in ipairs(tasks) do
-        if t.route ~= false or ns.cdb.include[t.id] then
+        if (t.route ~= false or ns.cdb.include[t.id]) and not t.extra then
             total = total + 1
             if ns:IsDone(t) then done = done + 1 end
         end

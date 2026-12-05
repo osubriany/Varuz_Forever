@@ -9,6 +9,7 @@
 ## X-License: GPL-3.0-or-later
 
 # Core: helpers, feature switches, options window, /varuz. Style.lua next: other files use its edges as they load.
+Perf.lua
 Varuz_Forever.lua
 Style.lua
 
@@ -46,6 +47,7 @@ GearAdvisor\Core.lua
 GearAdvisor\Window.lua
 GearAdvisor\Hooks.lua
 BagLearn.lua
+BagCrests.lua
 BagWindow.lua
 
 # Phase 2: frames
@@ -63,3 +65,4 @@ VAchieve\UI.lua
 VAchieve\Prey.lua
 VAchieve\Extras.lua
 VAchieve\Helpers.lua
+VAchieve\Completionist.lua

@@ -57,6 +57,10 @@ VAchieve was the ZAchieve addon. It builds a step-by-step route through your mis
 
 Steps wait for their prerequisites before they're routed. A storyline waits for the campaign quest that unlocks it, and a step that needs a reputation rank waits for that rank. Meanwhile, the steps that raise that reputation stay in the route.
 
+Once you're partway through a storyline, the step follows the part you're on and points at that quest's own map marker.
+
+**Completionist mode** adds your other quests to the route. These are the quests in your log that have a map location (their objectives, then the turn-in) and the world quests that are up. The optimizer fits them in with the achievement steps. To toggle it, use the "Completionist" button above Up Next, the checkbox in Options, or `/va completionist`.
+
 ## Install
 
 Copy the `Varuz_Forever` folder into `World of Warcraft/_retail_/Interface/AddOns/`, then restart the game.

@@ -61,6 +61,7 @@ local function buildNodes(tasks)
     local nodes = {}
     local defSpeed = ns.db.opts.speed
     for _, t in ipairs(tasks) do
+        check() -- task states can be costly after a reset: spread them over frames
         if t.pts and ns:TaskState(t) == "route" then
             local s = ns:Sub(t)
             local st = ns.StopByKey[t.stop]

@@ -1254,3 +1254,6 @@ function GA.Invalidate(full)
 	dirty = true
 end
 function GA.DB() return db() end
+
+-- timed for /varuz perf
+if ns.PerfWrap then driver:SetScript("OnUpdate", ns.PerfWrap("GearAdvisor background solve", driver:GetScript("OnUpdate"))) end

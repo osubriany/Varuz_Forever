@@ -239,8 +239,22 @@ end
 -------------------------------------------------------------------------------
 -- 7: Event alarms
 -------------------------------------------------------------------------------
-local alarmed = {}
+-- Only things worth dropping everything for: rotating events (map POIs),
+-- event bosses seen by vignette, and the few world quests the guide marks
+-- urgent (rare and short, like Ki'clak Snack Attack). Ordinary world quests,
+-- Completionist ones included, never alarm: they're just route steps.
+-- Once announced, a thing stays quiet until it has been gone for QUIET
+-- seconds (walking out of a quest's area hides it from the game for a while),
+-- and that memory is per character, so a /reload doesn't announce it again.
+local QUIET = 20 * 60
 local alarmQueue, lastAlarm = {}, 0
+
+local function alarmWorthy(t)
+    if t.extra then return false end
+    if t.poi then return true end
+    if t.wq then return t.urgent and true or false end
+    return t.vig and (t.kind == "event" or t.route == false) and true or false
+end
 
 local function raidWarn(msg)
     if RaidNotice_AddMessage and RaidWarningFrame and ChatTypeInfo then
@@ -252,18 +266,22 @@ end
 
 function X:CheckAlarms()
     if not (ns.db and ns.db.opts.alarms) then return end
+    ns.cdb.alarmSeen = ns.cdb.alarmSeen or {}
+    local seen, now = ns.cdb.alarmSeen, time()
     for _, t in ipairs(ns.Tasks) do
-        if t.wq or t.poi or (t.vig and (t.kind == "event" or t.route == false)) then
+        if alarmWorthy(t) then
             local live = ns:IsActive(t) or (t.wq and ns:WorldQuestUp(t.wq))
             if live and not ns:IsDone(t) then
-                if not alarmed[t.id] then
-                    alarmed[t.id] = true
+                local last = seen[t.id]
+                if not last or now - last > QUIET then
                     alarmQueue[#alarmQueue + 1] = "|cff40c8f0VAchieve:|r " .. t.name .. " is up!"
                 end
-            else
-                alarmed[t.id] = nil
+                seen[t.id] = now
             end
         end
+    end
+    for id, last in pairs(seen) do
+        if now - last > QUIET then seen[id] = nil end
     end
     -- one warning every few seconds so a burst doesn't spam the screen
     if #alarmQueue > 0 and GetTime() - lastAlarm > 4 then

@@ -1110,6 +1110,7 @@ ns.VaruzCommands = {
 	{ cmd = "/varuz resetxp", about = "Move the XP readout back to the top of the screen." },
 	{ cmd = "/varuz rested", about = "Every character's rested XP, resting or not, and how long until it's full." },
 	{ cmd = "/varuz bank", about = "Open the bank from your last visit. At a banker this opens the real bank. Your bags stay open." },
+	{ cmd = "/varuz perf", about = "Which part of Varuz Forever was slowest since login (for stutter reports). /varuz perf reset clears it." },
 	{ cmd = "/varuz errors", about = "Show the last Lua errors from any addon, even with error pop-ups turned off." },
 	{ cmd = "/varuz minimapreset", about = "Put the minimap back in the top-right corner." },
 	{ cmd = "/varuz minimapdebug", about = "Where the minimap and its cluster are, and the saved spot." },
@@ -1216,6 +1217,8 @@ SlashCmdList.VARUZFOREVER = function(msg)
 		if ns.OpenBankWindow then ns.OpenBankWindow() end
 	elseif msg == "rested" then
 		if ns.RestedReport then ns.RestedReport() end
+	elseif msg == "perf" or msg == "perf reset" then
+		if ns.Perf then ns.Perf.Command(msg:match("^perf%s+(%S+)")) end
 	elseif msg == "errors" then
 		if #recentErrors == 0 then
 			print(P .. "no Lua errors since the last /reload")

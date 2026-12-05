@@ -765,6 +765,8 @@ refresh = function()
 	frame:SetShown(total + tasks > 0)
 	ns.QuestTrackerAfterRefresh(rows, ri)
 end
+-- timed for /varuz perf
+if ns.PerfWrap then refresh = ns.PerfWrap("Quest list refresh", refresh) end
 
 ---------------------------------------------------------------------------
 -- Text size: the fonts, then everything sized from them.

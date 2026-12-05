@@ -51,6 +51,32 @@ local function ensembleHave(id)
 	return true
 end
 
+-- Appearances, from the collection itself (the tooltip line isn't always
+-- there, or worded the same, on cosmetic gear). Any source of the same look
+-- counts as having it.
+local function appearanceHave(id, link)
+	local T = C_TransmogCollection
+	if not (T and T.GetItemInfo) then return nil end
+	local _, sourceID = safe(T.GetItemInfo, (type(link) == "string" and not isSecret(link)) and link or id)
+	sourceID = num(sourceID)
+	if not sourceID then return nil end
+	if T.PlayerHasTransmogItemModifiedAppearance then
+		local have = safe(T.PlayerHasTransmogItemModifiedAppearance, sourceID)
+		if have == true and not isSecret(have) then return true end
+	end
+	if T.GetAppearanceInfoBySource then
+		local a = safe(T.GetAppearanceInfoBySource, sourceID)
+		if type(a) == "table" and not isSecret(a.appearanceIsCollected) and a.appearanceIsCollected ~= nil then
+			return a.appearanceIsCollected and true or false
+		end
+	end
+	if T.PlayerHasTransmogItemModifiedAppearance then
+		local have = safe(T.PlayerHasTransmogItemModifiedAppearance, sourceID)
+		if not isSecret(have) and have ~= nil then return have and true or false end
+	end
+	return nil
+end
+
 function ns.BagLearnMark(id, link, c)
 	id = num(id)
 	if not id or type(c) ~= "table" then return nil end
@@ -62,7 +88,13 @@ function ns.BagLearnMark(id, link, c)
 	if have ~= nil then return verdict(have, c) end
 	local classID, subclassID = select(6, safe(getInstant, id))
 	classID, subclassID = num(classID), num(subclassID)
-	-- Cosmetic gear and "Use: Add this appearance to your Warband collection".
+	-- Cosmetic gear (any class can collect it): asked of the collection.
+	if (classID == 4 and subclassID == 5) or c.cosmetic then
+		have = appearanceHave(id, link)
+		if have == nil and c.newLook then have = false end
+		if have ~= nil then return verdict(have, c) end
+	end
+	-- "Use: Add this appearance to your Warband collection".
 	if c.newLook then
 		local spell = safe(getSpell, id)
 		if (spell ~= nil and not isSecret(spell)) or (classID == 4 and subclassID == 5) then return "learn" end

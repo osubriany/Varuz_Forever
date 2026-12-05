@@ -250,18 +250,31 @@ function ns:ResolveAch(ref)
 end
 
 -- returns true / false, or nil when the criteria can't be found
+local critIndex = {}
 local function critDone(achID, c)
     if type(c) == "number" then
         local ok, str, _, completed = pcall(GetAchievementCriteriaInfoByID, achID, c)
         if ok and str then return completed and true or false end
         return nil
     end
+    -- a criteria named in text: find its index once, then read only that one
+    local key = achID .. ":" .. c
+    local idx = critIndex[key]
+    if idx then
+        local _, _, completed = GetAchievementCriteriaInfo(achID, idx)
+        return completed and true or false
+    end
+    if idx == false then return nil end
     local target = norm(c)
     local n = GetAchievementNumCriteria(achID) or 0
     for i = 1, n do
         local str, _, completed = GetAchievementCriteriaInfo(achID, i)
-        if str and norm(str):find(target, 1, true) then return completed and true or false end
+        if str and norm(str):find(target, 1, true) then
+            critIndex[key] = i
+            return completed and true or false
+        end
     end
+    if n > 0 then critIndex[key] = false end
     return nil
 end
 
@@ -427,6 +440,74 @@ function ns:AfterOK(t)
     return true
 end
 
+-- The first unfinished objective of a quest in your log, as ": 0/1 Ruma found."
+function ns.ChainObjective(id)
+    local ok, list = pcall(C_QuestLog.GetQuestObjectives, id)
+    if ok and type(list) == "table" then
+        for _, o in ipairs(list) do
+            if type(o) == "table" and not o.finished and type(o.text) == "string" and not isSecret(o.text) and o.text ~= "" then
+                return ": " .. o.text .. "."
+            end
+        end
+    end
+    return ". Follow its objectives."
+end
+
+-- Where a quest in your log is (its objective area, or its turn-in once done),
+-- in map percent: the game's waypoint first, then its map marker on the map
+-- you're on or the storyline's map.
+local pointCache = {}
+function ns.ChainQuestPoint(id, basePts)
+    -- asked for often (every route check): reuse an answer for 5 seconds
+    local c = pointCache[id]
+    if c and GetTime() - c.at < 5 then return c.map, c.x, c.y end
+    local map, x, y = ns.ChainQuestPointNow(id, basePts)
+    pointCache[id] = {at = GetTime(), map = map, x = x, y = y}
+    return map, x, y
+end
+-- The game's quest markers on a map, read once per map every 2 seconds and
+-- shared by every quest asked about: [questID] = {x, y} in map percent.
+local mapQuests = {}
+local function questsOnMap(map)
+    local c = mapQuests[map]
+    if c and GetTime() - c.at < 2 then return c.q end
+    local q = {}
+    if C_QuestLog.GetQuestsOnMap then
+        local ok, list = pcall(C_QuestLog.GetQuestsOnMap, map)
+        if ok and type(list) == "table" then
+            for _, e in ipairs(list) do
+                local qid = e.questID
+                if type(qid) == "number" and not isSecret(qid) and type(e.x) == "number" and not isSecret(e.x) and e.x > 0 then
+                    q[qid] = {e.x * 100, e.y * 100}
+                end
+            end
+        end
+    end
+    mapQuests[map] = {at = GetTime(), q = q}
+    return q
+end
+
+function ns.ChainQuestPointNow(id, basePts)
+    if C_QuestLog.GetNextWaypoint then
+        local ok, m, wx, wy = pcall(C_QuestLog.GetNextWaypoint, id)
+        if ok and m and wx and wy and not isSecret(m) and not isSecret(wx) then return m, wx * 100, wy * 100 end
+    end
+    local maps = {}
+    local here = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    if here and not isSecret(here) then maps[#maps + 1] = here end
+    local base = type(basePts) == "table" and type(basePts[1]) == "table" and basePts[1][1]
+    if base then maps[#maps + 1] = base end
+    for _, map in ipairs(maps) do
+        local q = questsOnMap(map)[id]
+        if q then return map, q[1], q[2] end
+        if C_TaskQuest and C_TaskQuest.GetQuestLocation then
+            local ok, x, y = pcall(C_TaskQuest.GetQuestLocation, id, map)
+            if ok and type(x) == "number" and not isSecret(x) and x > 0 then return map, x * 100, y * 100 end
+        end
+    end
+    return nil
+end
+
 -- t.chain = {questIDs in order}: a storyline. The step follows the part you're
 -- on: once any part is turned in (or in your log) the gate is behind you,
 -- and the text and arrow point at the current part instead of the first.
@@ -450,17 +531,20 @@ function ns:ChainStep(t)
     local id = t.chain[cur]
     local name = (C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id)) or ("quest " .. id)
     if inLog then
-        t.tldr = ("In your quest log: '%s' (part %d of %d). Follow its objectives."):format(name, cur, n)
-        -- the game's waypoint for that quest, when it gives one
-        local map, x, y
-        if C_QuestLog.GetNextWaypoint then
-            local ok, m, wx, wy = pcall(C_QuestLog.GetNextWaypoint, id)
-            if ok then map, x, y = m, wx, wy end
-        end
-        if map and x and y and not isSecret(map) and not isSecret(x) then
-            t.pts = {{map, x * 100, y * 100, ("'%s'"):format(name)}}
+        local complete = C_QuestLog.IsComplete and C_QuestLog.IsComplete(id)
+        if complete then
+            t.tldr = ("'%s' (part %d of %d) is done: turn it in."):format(name, cur, n)
         else
+            t.tldr = ("In your quest log: '%s' (part %d of %d)%s"):format(name, cur, n, ns.ChainObjective(id))
+        end
+        local map, x, y = ns.ChainQuestPoint(id, t.basePts)
+        if map then
+            t.pts = {{map, x, y, ("'%s'"):format(name)}}
+        else
+            -- no marker from the game yet: the camp stays as the point, but the
+            -- text says the quest log has the way (the camp itself has nothing to do)
             t.pts = t.basePts
+            t.tldr = t.tldr .. " Your quest log (L) shows where to go; the arrow is only the storyline's camp."
         end
     else
         local prev = t.chain[cur - 1]
@@ -565,6 +649,11 @@ function ns:WorldQuestUp(id)
     if C_TaskQuest and C_TaskQuest.IsActive then
         local ok, up = pcall(C_TaskQuest.IsActive, id)
         if ok and up then return true end
+    end
+    -- IsActive is mostly true only near the quest; time left is known map-wide
+    if C_TaskQuest and C_TaskQuest.GetQuestTimeLeftSeconds then
+        local ok, secs = pcall(C_TaskQuest.GetQuestTimeLeftSeconds, id)
+        if ok and type(secs) == "number" and not isSecret(secs) and secs > 0 then return true end
     end
     return false
 end
@@ -852,12 +941,28 @@ function ns:ScopeLabel()
     return s and s.name or "?"
 end
 
+-- the map you're on and the maps it sits in (zone, continent)
+local function t_extraHere()
+    local out = {}
+    local m = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    local guard = 0
+    while type(m) == "number" and not isSecret(m) and m > 0 and guard < 8 do
+        out[m] = true
+        local info = C_Map.GetMapInfo(m)
+        m = info and info.parentMapID
+        guard = guard + 1
+    end
+    return out
+end
+
 function ns:TasksInScope()
     local scope = self.db.opts.scope
     local stop = scope ~= "all" and self:ActiveStop() or nil
     local out = {}
+    -- Completionist quests outside the guide's zones join when you're in their zone
+    local here = stop and t_extraHere()
     for _, t in ipairs(self.Tasks) do
-        if not stop or t.stop == stop.key then out[#out + 1] = t end
+        if not stop or t.stop == stop.key or (t.extra and not t.stop and here and here[t.extraMap]) then out[#out + 1] = t end
     end
     return out, stop
 end
@@ -1260,16 +1365,17 @@ f:SetScript("OnEvent", function(_, ev, ...)
         ns:ScanVignettes()
         -- something we care about just appeared: re-plan now
         for _, t in ipairs(ns.Tasks) do
+            -- a vignette drops out of range as you fly about: announce it once,
+            -- then again only after it's been gone 20 minutes
             if t.vig and ns.spotted[norm(t.vig)] and not ns:IsDone(t) then
                 if not ns.seenUp then ns.seenUp = {} end
-                if not ns.seenUp[t.id] then
-                    ns.seenUp[t.id] = true
+                local last = ns.seenUp[t.id]
+                if not last or GetTime() - last > 20 * 60 then
                     ns:Print("|cff5ce680" .. t.name .. " is up nearby!|r Routing to it.")
                     ns:Sound("RAID_WARNING")
                     ns.dirty = true
                 end
-            elseif ns.seenUp then
-                ns.seenUp[t.id] = nil
+                ns.seenUp[t.id] = GetTime()
             end
         end
     elseif ev == "AREA_POIS_UPDATED" then
@@ -1341,10 +1447,14 @@ SlashCmdList.VACHIEVE = function(msg)
         local id = tonumber(rest:match("achievement:(%d+)") or rest:match("^(%d+)$") or "")
         if id and ns.Extras then ns.Extras:RouteAchievement(id)
         else ns:Print("Usage: /va route <shift-click an achievement link, or its ID>") end
+    elseif cmd == "completionist" or cmd == "quests" then
+        if ns.Completionist then
+            if rest == "on" then ns.Completionist:Set(true) elseif rest == "off" then ns.Completionist:Set(false) else ns.Completionist:Toggle() end
+        end
     elseif cmd == "unskip" then
         wipe(ns.cdb.skip); ns:InvalidateState(); ns:Dirty("unskip")
     else
-        ns:Print("/va - toggle window | /va arrow | /va done | /va skip | /va next | /va back | /va replan | /va scope <auto|all|coiled|vaults|voidstorm|harandar|zulaman> | /va unskip | /va reset all")
+        ns:Print("/va - toggle window | /va arrow | /va done | /va skip | /va next | /va back | /va replan | /va scope <auto|all|coiled|vaults|voidstorm|harandar|zulaman> | /va completionist [on|off] | /va unskip | /va reset all")
     end
 end
 

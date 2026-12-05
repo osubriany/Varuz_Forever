@@ -212,16 +212,19 @@ end
 --   Gear        Gear (weapons, armor, trinkets, all together), Crafted,
 --               Warband (Warbound until equipped: can go in the Warband bank),
 --               BoE (unbound, could go on the auction house)
+--   Gear to sell  gear marked Sell: a lower-track copy of what you already own
+--               (GearAdvisor's keepers never), or what the vendor advice says to vendor
 --   Prep        Food, Potions (and flasks, phials), Consumable (the rest,
 --               oils and armor kits too)
 --   Profession  the game's trade goods types (Cooking, Herb, Leather, Ores,
 --               Cloth...), Gems, Tools, then Reagents and Recipes
-local SECTIONS = { "Junk", "Upgrades", "General", "Gear", "Prep", "Profession" }
+local SECTIONS = { "Junk", "Upgrades", "General", "Gear", "Gear to sell", "Prep", "Profession" }
 local ORDER = {
 	Junk = { "Junk" },
 	Upgrades = { "Gear" },
 	General = { "Perma", "Quest", "Toys", "Container", "Keys", "Housing", "Misc", "Other" },
 	Gear = { "Gear", "Crafted", "Warband", "BoE" },
+	["Gear to sell"] = { "Gear to sell" },
 	Prep = { "Food", "Potions", "Consumable" },
 	Profession = { "Cooking", "Herb", "Leather", "Ores", "Cloth" }, -- then the rest, then Reagents, Recipes
 }
@@ -438,6 +441,7 @@ end
 local COLLECT = {
 	newLook = TRANSMOGRIFY_TOOLTIP_APPEARANCE_UNKNOWN or "You haven't collected this appearance",
 	known = ITEM_SPELL_KNOWN or "Already known",
+	cosmetic = ITEM_COSMETIC or "Cosmetic",
 	-- "Equipment Sets: %s": part of a saved set, never marked Sell
 	inSet = "^" .. (EQUIPMENT_SETS or "Equipment Sets: %s"):gsub("%%s.*", ""),
 }
@@ -481,6 +485,7 @@ function scan(bag, slot, info)
 				if text:find(CRAFTED_PATTERN) then c.crafted = true end
 				if text == COLLECT.newLook then c.newLook = true end
 				if text == COLLECT.known then c.known = true end
+				if text == COLLECT.cosmetic then c.cosmetic = true end
 				if text:find(COLLECT.inSet) then c.inSet = true end
 				local track = text:match(COLLECT.track)
 				if track then c.track = track end
@@ -508,6 +513,7 @@ function scan(bag, slot, info)
 	local req = (not ns.isSecret(reqLevel) and type(reqLevel) == "number") and reqLevel or nil
 	local cls = (not ns.isSecret(classID) and type(classID) == "number") and classID or nil
 	if req and req > 1 and (cls == 2 or (cls == 4 and loc ~= "")) then c.req = req end
+	c.gear = cls == 2 or (cls == 4 and loc ~= "") -- (GearAdvisor's rescan re-reads only these)
 	c.upgrade = ns.BagItemUpgrade and ns.BagItemUpgrade(bag, slot, info.hyperlink) or nil
 	c.learn = ns.BagLearnMark and ns.BagLearnMark(info.itemID, info.hyperlink, c) or nil
 	scanCache[key] = c
@@ -522,6 +528,15 @@ end -- scan
 local function gearGroup(bag, slot, info)
 	local c = scan(bag, slot, info)
 	if c.upgrade ~= nil and not c.red then return "Upgrades", "Gear" end
+	-- the same test as the Sell badge, so the section and the badge agree; never
+	-- an appearance you haven't collected or something to Learn
+	if c.sells and not c.newLook and not c.learn and not c.inSet then
+		local verdict = ns.Vendor and ns.Vendor.Verdict and ns.Vendor.Verdict(bag, slot)
+		if verdict == "vendor"
+			or (info.isBound and ns.BagLowerCopy and ns.BagLowerCopy(info.itemID, info.hyperlink, c)) then
+			return "Gear to sell", "Gear to sell"
+		end
+	end
 	if c.wue then return "Gear", "Warband" end
 	if c.crafted then return "Gear", "Crafted" end
 	if c.boe and not info.isBound then return "Gear", "BoE" end
@@ -2457,6 +2472,17 @@ function View:ItemSig()
 end
 
 -- Bags changed: lay out again soon (or repaint only, in a fight).
+-- Something new in the bags since the last sort (bought, bought back, looted)?
+-- Selling only empties slots, so it never counts.
+function View:GainedItems()
+	local old = {}
+	for e in (self.holdSig or ""):gmatch("[^;]+") do old[e] = true end
+	for e in self:ItemSig():gmatch("[^;]+") do
+		if not old[e] then return true end
+	end
+	return false
+end
+
 function View:Changed()
 	self.dirty = true
 	if not self.win:IsShown() then return end
@@ -3561,7 +3587,7 @@ local function buildBags()
 		paintKeys()
 		paintBagSlots()
 		if paintBankButton then paintBankButton() end
-		win.money:SetText(moneyText())
+		win.money:SetText(ns.BagFootText and ns.BagFootText(moneyText()) or moneyText())
 		win.sellJunk:SetShown(MerchantFrame and MerchantFrame:IsShown() or false)
 		win.Flow()
 		if v.dirty and not InCombatLockdown() then v:Layout() else v:Repaint() end
@@ -4585,7 +4611,7 @@ end
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "BAG_UPDATE", "BAG_UPDATE_DELAYED", "ITEM_LOCK_CHANGED",
 	"BAG_UPDATE_COOLDOWN", "PLAYER_REGEN_ENABLED", "PLAYER_MONEY", "GET_ITEM_INFO_RECEIVED", "QUEST_LOG_UPDATE",
-	"BAG_CONTAINER_UPDATE", "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED", "PLAYER_EQUIPMENT_CHANGED",
+	"BAG_CONTAINER_UPDATE", "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED", "PLAYER_EQUIPMENT_CHANGED", "CURRENCY_DISPLAY_UPDATE",
 	"LEARNED_SPELL_IN_TAB", "NEW_RECIPE_LEARNED", "TRANSMOG_COLLECTION_UPDATED", "NEW_MOUNT_ADDED", "NEW_PET_ADDED", "NEW_TOY_ADDED", "MERCHANT_SHOW", "MERCHANT_CLOSED",
 	"BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED", "PLAYERBANKBAGSLOTS_CHANGED", "BANK_TABS_CHANGED", "PLAYER_MONEY", "CURSOR_CHANGED",
 	"AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED",
@@ -4609,8 +4635,16 @@ local function allChanged()
 	local atBank = f and f.IsShown and f:IsShown()
 	if ns.isSecret(atBank) then atBank = false end
 	local holdBags = atBank or auctionHouseOpen() or tradeOpen() or mailOpen()
+	-- At a vendor every sale used to re-sort the whole window (60-90 ms each).
+	-- Sold slots just go empty in place; a purchase still sorts it in. The
+	-- bags sort once when the vendor closes.
+	local selling = not holdBags and merchantOpen()
 	for _, v in pairs(views) do
-		if holdBags and v == bagsView then
+		if selling and v == bagsView then
+			v.dirty = true
+			v:Repaint()
+			if v:GainedItems() then v:Changed() end
+		elseif holdBags and v == bagsView then
 			-- Leave the sections alone when nothing moved. A bag-to-bank
 			-- round trip does move something, and the old buttons still say
 			-- empty, so the next deposit never starts.
@@ -4624,7 +4658,17 @@ local function allChanged()
 end
 
 -- GearAdvisor finished a new best set: read the marks again.
-ns.BagWindowRescan = function() wipe(scanCache) allChanged() end
+-- Only gear's marks depend on it, so only gear is read again; at a vendor
+-- it waits until the vendor closes (each sale starts a new solve).
+local rescanWaiting = false
+ns.BagWindowRescan = function()
+	if merchantOpen() then rescanWaiting = true return end
+	rescanWaiting = false
+	for k, c in pairs(scanCache) do
+		if c.gear or c.gear == nil then scanCache[k] = nil end
+	end
+	allChanged()
+end
 
 -- The bags were left unsorted while one of those windows was open. Sort once
 -- when the last of them closes. A window that is still open keeps the hold.
@@ -4679,6 +4723,11 @@ ev:SetScript("OnEvent", function(_, event, isLogin, isReload)
 	end
 	if event == "MERCHANT_CLOSED" then
 		if bagsView then bagsView.win.sellJunk:Hide() bagsView.win.Flow() end
+		-- the sort and GearAdvisor's re-read held back while selling
+		C_Timer.After(0.1, function()
+			if merchantOpen() then return end
+			if rescanWaiting then ns.BagWindowRescan() else releaseBags() end
+		end)
 		return
 	end
 	if event == "PLAYER_LOGIN" then install() return end
@@ -4745,10 +4794,19 @@ ev:SetScript("OnEvent", function(_, event, isLogin, isReload)
 		C_Timer.After(0.3, function() ev.infoPending = false allChanged() end)
 		return
 	end
-	if event == "PLAYER_MONEY" then
-		bagsView.win.money:SetText(moneyText())
-		if bankView and bankView.win:IsShown() then syncBankRow() end
-		return
+	if event == "PLAYER_MONEY" or event == "CURRENCY_DISPLAY_UPDATE" or event == "PLAYER_EQUIPMENT_CHANGED" then
+		-- gold and the upgrade crests you can still use (BagCrests.lua); after a
+		-- gear change, a moment later, once the new piece's tooltip is readable
+		local function foot()
+			bagsView.win.money:SetText(ns.BagFootText and ns.BagFootText(moneyText()) or moneyText())
+			if bagsView.win.Flow then bagsView.win.Flow() end
+		end
+		if event == "PLAYER_EQUIPMENT_CHANGED" then C_Timer.After(0.5, foot) else foot() end
+		if event == "CURRENCY_DISPLAY_UPDATE" then return end
+		if event == "PLAYER_MONEY" then
+			if bankView and bankView.win:IsShown() then syncBankRow() end
+			return
+		end
 	end
 	if event == "BAG_CONTAINER_UPDATE" or event == "BAG_UPDATE" or event == "BAG_UPDATE_DELAYED" then paintBagSlots() end
 	if event == "ITEM_LOCK_CHANGED" or event == "BAG_UPDATE_COOLDOWN" then
@@ -4770,4 +4828,10 @@ if ns.OnFeatureChanged then
 			end
 		end
 	end)
+end
+
+-- timed for /varuz perf
+if ns.PerfWrap then
+	View.Layout = ns.PerfWrap("Bags: sort and lay out", View.Layout)
+	View.Repaint = ns.PerfWrap("Bags: repaint", View.Repaint)
 end

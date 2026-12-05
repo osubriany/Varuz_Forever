@@ -164,8 +164,49 @@ title:SetText("GearAdvisor")
 local close = CreateFrame("Button", nil, win, "UIPanelCloseButton")
 close:SetPoint("TOPRIGHT", 2, 2)
 
+-- two tabs pick which set the window (and the character sheet) shows
+local TAB_LABEL = { st = "Single target", aoe = "AoE / M+" }
+local tabs = {}
+for i, m in ipairs(GA.MODES) do
+	local t = CreateFrame("Button", nil, win, "BackdropTemplate")
+	t:SetSize(234, 26)
+	t:SetPoint("TOPLEFT", 12 + (i - 1) * 242, -36)
+	t:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+	t.label = t:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	t.label:SetPoint("CENTER")
+	t.mode = m
+	t:SetScript("OnClick", function()
+		GA.DB().mode = m ~= "st" and m or nil
+		-- refreshes this window and repaints the character sheet
+		if GA.OnSolved then pcall(GA.OnSolved) else win:Refresh() end
+	end)
+	t:SetScript("OnEnter", function(self)
+		if not self.on then self:SetBackdropColor(0.18, 0.18, 0.2, 0.9) end
+		GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+		GameTooltip:SetText(TAB_LABEL[m])
+		GameTooltip:AddLine(m == "aoe" and "Gear for Mythic+ and multi-target raid bosses." or "Gear for single-target raid bosses.", 1, 1, 1, true)
+		GameTooltip:AddLine("Click to show this set here and on your character sheet.", 0.6, 0.63, 0.68, true)
+		GameTooltip:Show()
+	end)
+	t:SetScript("OnLeave", function(self) GameTooltip:Hide() self:Paint() end)
+	function t:Paint(gainText)
+		if gainText then self.gainText = gainText end
+		local txt = TAB_LABEL[m] .. (self.gainText or "")
+		if self.on then
+			self:SetBackdropColor(GOLD[1] * 0.35, GOLD[2] * 0.35, GOLD[3] * 0.1, 0.95)
+			self:SetBackdropBorderColor(GOLD[1], GOLD[2], GOLD[3], 1)
+			self.label:SetText("|cffffffff" .. txt .. "|r")
+		else
+			self:SetBackdropColor(0.1, 0.1, 0.12, 0.9)
+			self:SetBackdropBorderColor(0.35, 0.35, 0.4, 0.8)
+			self.label:SetText("|cff9aa1ad" .. txt:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") .. "|r")
+		end
+	end
+	tabs[m] = t
+end
+
 local head = win:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-head:SetPoint("TOPLEFT", 12, -36)
+head:SetPoint("TOPLEFT", 12, -70)
 head:SetPoint("RIGHT", -12, 0)
 head:SetJustifyH("LEFT")
 
@@ -198,24 +239,18 @@ local function button(text, x, w, fn)
 	b:SetScript("OnClick", fn)
 	return b
 end
-local equipB = button("Equip and save", 12, 116, function() equipBest() end)
-local modeB
-modeB = button("Showing: single target", 132, 156, function()
-	local d = GA.DB()
-	d.mode = d.mode == "aoe" and nil or "aoe"
-	win:Refresh()
-end)
+local equipB = button("Equip and save", 12, 150, function() equipBest() end)
 -- what the body lists: the set, every option per slot, or upgrade order
 local VIEW_NEXT = { sets = "slots", slots = "upgrades", upgrades = "sets" }
 local VIEW_LABEL = { sets = "View: set", slots = "View: by slot", upgrades = "View: upgrades" }
 local viewB
-viewB = button(VIEW_LABEL.sets, 292, 110, function()
+viewB = button(VIEW_LABEL.sets, 168, 150, function()
 	local d = GA.DB()
 	d.view = VIEW_NEXT[d.view or "sets"]
 	scroller:SetVerticalScroll(0)
 	win:Refresh()
 end)
-button("Re-check", 406, 82, function() GA.Invalidate(true) win:Refresh() end)
+button("Re-check", 324, 100, function() GA.Invalidate(true) win:Refresh() end)
 
 function win:Refresh()
 	local p = GA.Profile()
@@ -226,19 +261,17 @@ function win:Refresh()
 	end
 	local mode = GA.ViewMode()
 	local r, all = GA.Result(mode)
-	modeB:SetText("Showing: " .. SHORT[mode]:lower())
+	for m, t in pairs(tabs) do t.on = m == mode t:Paint() end
 	if not r then head:SetText("Reading your gear...") body:SetText("") return end
-	-- both sets on one line; the one on view in white
-	local parts = {}
+	-- each tab carries its set's gain over what you wear now
 	for _, m in ipairs(GA.MODES) do
 		local rm = all[m]
 		if rm then
 			local gain = pct(rm.score - rm.wornScore, p)
-			local txt = gain > 0.05 and ("%s set |cff66ff66%+.1f%%|r"):format(SHORT[m], gain) or ("%s set: wearing it"):format(SHORT[m])
-			parts[#parts + 1] = m == mode and txt or ("|cff9aa1ad%s|r"):format(txt:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+			tabs[m]:Paint(gain > 0.05 and ("  |cff66ff66%+.1f%%|r"):format(gain) or "  (wearing it)")
 		end
 	end
-	head:SetFormattedText("%s\n%s", p.name, table.concat(parts, "   "))
+	head:SetFormattedText("%s  |cff9aa1ad- showing your %s set|r", p.name, SHORT[mode])
 	local lines = {}
 	local view = GA.DB().view or "sets"
 	viewB:SetText(VIEW_LABEL[view])
@@ -331,8 +364,8 @@ function win:Show_(lines, r)
 	local h = body:GetStringHeight() + 4
 	inner:SetHeight(h)
 	scroller:SetHeight(math.min(h, MAX_BODY))
-	win:SetHeight(math.max(200, 90 + math.min(h, MAX_BODY) + 40))
-	equipB:SetText(#r.swaps > 0 and "Equip and save" or "Save set")
+	win:SetHeight(math.max(234, 124 + math.min(h, MAX_BODY) + 40))
+	equipB:SetText((#r.swaps > 0 and "Equip " or "Save ") .. (GA.ViewMode() == "aoe" and "AoE" or "ST") .. " set")
 end
 
 GA.OnSolved = function() if win:IsShown() then win:Refresh() end end
