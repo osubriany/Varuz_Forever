@@ -5,6 +5,8 @@
 --   Set the key in Options > Keybindings > Varuz Forever > "Radial ring (hold)".
 --   /varuz ring (or the Set up button in /varuz) opens the setup window: drag a
 --   spell, macro or item onto a slot, right-click a slot to empty it.
+--   A "random hearthstone" slot is on every ring to start with: it uses one of
+--   your hearthstone toys, a different one after each use.
 --   Each character has its own ring. The key can be the same on all of them.
 --
 -- Casting has to come from a secure click, so the key is a secure action
@@ -58,16 +60,26 @@ local function db()
 		VaruzForeverDB.radialByChar[key] = mine
 	end
 	mine.slots = mine.slots or {}
+	-- Every ring starts with a random hearthstone, once: removing it sticks.
+	if not mine.hearthAdded then
+		mine.hearthAdded = true
+		local has = false
+		for _, s in ipairs(mine.slots) do if s.kind == "hearth" then has = true end end
+		if not has and #mine.slots < MAX then mine.slots[#mine.slots + 1] = { kind = "hearth" } end
+	end
 	-- Still empty: take the old shared ring if its spells are this character's.
 	-- (Asked again later too, in case the spellbook wasn't loaded the first time.)
 	local old = VaruzForeverDB.radial
-	if #mine.slots == 0 and type(old) == "table" and type(old.slots) == "table" and #old.slots > 0 then
+	local onlyHearth = #mine.slots == 0 or (#mine.slots == 1 and mine.slots[1].kind == "hearth")
+	if onlyHearth and type(old) == "table" and type(old.slots) == "table" and #old.slots > 0 then
 		local fits = true
 		for _, s in ipairs(old.slots) do
 			if s.kind == "spell" and not knowsSpell(s.id) then fits = false break end
 		end
 		if fits then
+			local had = mine.slots[1]
 			mine.slots = old.slots
+			if had and #mine.slots < MAX then mine.slots[#mine.slots + 1] = had end
 			VaruzForeverDB.radial = nil
 		end
 	end
@@ -97,8 +109,45 @@ local function spellName(id)
 	end
 end
 
+-- A "hearth" slot: a random hearthstone toy you own, picked again after each
+-- use. The plain Hearthstone stands in when you own none of the toys.
+-- (Secure attributes only change out of combat, so the pick changes then.)
+local HEARTH_ITEM = 6948
+local HEARTH_TOYS = {
+	54452, 64488, 93672, 142542, 162973, 163045, 165669, 165670, 165802, 166746,
+	166747, 168907, 172179, 180290, 182773, 183716, 184353, 188952, 190196, 190237,
+	193588, 200630, 206195, 208704, 209035, 210455, 212337, 228940, 235016, 236687,
+	245970, 246565,
+}
+local hearthPick -- the toy's item id, or nil: use the plain Hearthstone
+local function ownedHearths()
+	local list = {}
+	if not (PlayerHasToy and C_ToyBox) then return list end
+	for _, id in ipairs(HEARTH_TOYS) do
+		local has = ns.safe(PlayerHasToy, id)
+		local usable = C_ToyBox.IsToyUsable and ns.safe(C_ToyBox.IsToyUsable, id)
+		if has and not ns.isSecret(has) and usable ~= false and not ns.isSecret(usable) then list[#list + 1] = id end
+	end
+	return list
+end
+local function rollHearth()
+	local list = ownedHearths()
+	if #list == 0 then hearthPick = nil return end
+	if #list > 1 and hearthPick then -- never the same one twice in a row
+		for i, id in ipairs(list) do if id == hearthPick then table.remove(list, i) break end end
+	end
+	hearthPick = list[math.random(#list)]
+end
+local function hearthValid()
+	if not hearthPick then return #ownedHearths() == 0 end
+	local has = PlayerHasToy and ns.safe(PlayerHasToy, hearthPick)
+	return has and not ns.isSecret(has)
+end
+local function hearthItem() return hearthPick or HEARTH_ITEM end
+
 local function iconOf(s)
 	if not s then return nil end
+	if s.kind == "hearth" then s = { kind = "item", id = hearthItem() } end
 	local tex
 	if s.kind == "spell" then
 		tex = (C_Spell and C_Spell.GetSpellTexture and ns.safe(C_Spell.GetSpellTexture, s.id or s.name))
@@ -118,6 +167,10 @@ local function labelOf(s)
 	if not s then return "" end
 	if s.kind == "spell" then return s.name or spellName(s.id) or ("Spell " .. tostring(s.id)) end
 	if s.kind == "macro" then return s.name or "Macro" end
+	if s.kind == "hearth" then
+		local n = hearthPick and C_ToyBox and C_ToyBox.GetToyInfo and select(2, ns.safe(C_ToyBox.GetToyInfo, hearthPick))
+		return "Random hearthstone" .. ((type(n) == "string" and not ns.isSecret(n)) and (" (" .. n .. ")") or "")
+	end
 	if s.kind == "item" then
 		local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
 		local n = getInfo and ns.safe(getInfo, s.id)
@@ -216,6 +269,10 @@ local function actionOf(s)
 	if s.kind == "spell" then return "spell", s.name or spellName(s.id) or s.id end
 	if s.kind == "macro" then return "macro", s.name end
 	if s.kind == "item" then return "item", "item:" .. tostring(s.id) end
+	if s.kind == "hearth" then
+		if hearthPick then return "toy", hearthPick end
+		return "item", "item:" .. HEARTH_ITEM
+	end
 end
 
 -- Whatever is on the cursor, as a slot. nil and a reason when it can't go in one.
@@ -424,6 +481,7 @@ local function spellOf(s)
 end
 local function itemOf(s)
 	if s.kind == "item" then return s.id end
+	if s.kind == "hearth" then return hearthItem() end
 	if s.kind == "macro" and GetMacroItem then
 		local _, link = ns.safe(GetMacroItem, s.name)
 		link = plain(link)
@@ -465,7 +523,7 @@ local function stateOf(s)
 		local usable = isUsable and plain(ns.safe(isUsable, item))
 		if usable == false then return "no" end
 		local count = (C_Item and C_Item.GetItemCount) or GetItemCount
-		local n = count and plain(ns.safe(count, item))
+		local n = not (s.kind == "hearth" and hearthPick) and count and plain(ns.safe(count, item))
 		if n == 0 then return "no" end
 	end
 	return "ok"
@@ -487,7 +545,7 @@ local function paintReady()
 			-- and a macro that uses one. 0 in red when you're out.
 			local item = itemOf(s)
 			local n
-			if item then
+			if item and not (s.kind == "hearth" and hearthPick) then
 				local count = (C_Item and C_Item.GetItemCount) or GetItemCount
 				n = count and plain(ns.safe(count, item))
 				if type(n) == "number" and n == 1 then
@@ -717,6 +775,8 @@ SecureHandlerWrapScript(key, "OnClick", key, [[
 	self:SetAttribute("macrotext2", nil)
 	self:SetAttribute("item", nil)
 	self:SetAttribute("item2", nil)
+	self:SetAttribute("toy", nil)
+	self:SetAttribute("toy2", nil)
 	self:SetAttribute("unit", nil)
 	self:SetAttribute("unit2", nil)
 	if not pick then
@@ -737,7 +797,7 @@ SecureHandlerWrapScript(key, "OnClick", key, [[
 	local t = self:GetAttribute("t" .. pick)
 	local u = self:GetAttribute("u" .. pick)
 	if u then self:SetAttribute("unit", u) end
-	if t ~= "spell" and t ~= "macro" and t ~= "item" then
+	if t ~= "spell" and t ~= "macro" and t ~= "item" and t ~= "toy" then
 		self:SetAttribute("typerelease", nil)
 		return
 	end
@@ -801,6 +861,7 @@ local function apply()
 	if InCombatLockdown() then pending = true return end
 	migrateRadialBinding()
 	pending = false
+	if not hearthValid() then rollHearth() end
 	wipe(current)
 	for _, s in ipairs(slots()) do
 		if actionOf(s) then current[#current + 1] = s end
@@ -865,6 +926,8 @@ local function apply()
 			b:SetAttribute("spell1", nil)
 			b:SetAttribute("item", nil)
 			b:SetAttribute("item1", nil)
+			b:SetAttribute("toy", nil)
+			b:SetAttribute("toy1", nil)
 			b:SetAttribute("macro", nil)
 			b:SetAttribute("macro1", nil)
 			b:SetAttribute("macrotext", nil)
@@ -983,7 +1046,7 @@ end
 
 local function buildEditor()
 	local f = CreateFrame("Frame", "VaruzForeverRadialEditor", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-	f:SetSize(360, 430)
+	f:SetSize(360, 458)
 	f:SetPoint("CENTER")
 	f:SetFrameStrata("HIGH")
 	f:SetClampedToScreen(true)
@@ -1057,6 +1120,11 @@ local function buildEditor()
 				pcall(GameTooltip.SetSpellByID, GameTooltip, s.id)
 			elseif s.kind == "item" then
 				pcall(GameTooltip.SetItemByID, GameTooltip, s.id)
+			elseif s.kind == "hearth" then
+				local n = #ownedHearths()
+				GameTooltip:AddLine("Random hearthstone")
+				GameTooltip:AddLine(n > 0 and ("Uses one of your " .. n .. " hearthstone toys, a different one each time.")
+					or "You own no hearthstone toys, so this uses your Hearthstone.", 1, 1, 1, true)
 			else
 				GameTooltip:AddLine("Macro: " .. labelOf(s))
 			end
@@ -1089,6 +1157,17 @@ local function buildEditor()
 	local bags = smallButton("Bags", 64)
 	bags:SetPoint("LEFT", macros, "RIGHT", 6, 0)
 	bags:SetScript("OnClick", function() if ToggleAllBags then pcall(ToggleAllBags) end end)
+	local hearth = smallButton("Add random hearthstone", 180)
+	hearth:SetPoint("BOTTOMLEFT", 12, 60)
+	hearth:SetScript("OnClick", function()
+		if InCombatLockdown() then print(P .. "the ring can't change during a fight") return end
+		local list = slots()
+		for _, s in ipairs(list) do if s.kind == "hearth" then print(P .. "the ring already has it") return end end
+		if #list >= MAX then print(P .. "the ring is full") return end
+		list[#list + 1] = { kind = "hearth" }
+		apply()
+		refreshEditor()
+	end)
 	local clear = smallButton("Clear all", 80)
 	clear:SetPoint("BOTTOMRIGHT", -12, 34)
 	clear:SetScript("OnClick", function()
@@ -1136,8 +1215,21 @@ ev:RegisterEvent("PLAYER_REGEN_ENABLED")
 ev:RegisterEvent("SPELLS_CHANGED")
 ev:RegisterEvent("UPDATE_MACROS")
 ev:RegisterEvent("BAG_UPDATE")
-ev:SetScript("OnEvent", function(_, event)
+ev:RegisterEvent("TOYS_UPDATED")
+ev:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+ev:SetScript("OnEvent", function(_, event, _, _, spellID)
 	if event == "PLAYER_REGEN_ENABLED" and not pending then return end
+	if event == "UNIT_SPELLCAST_SUCCEEDED" then
+		-- the ring's hearthstone was just used: pick another for next time
+		if not hearthPick or ns.isSecret(spellID) or type(spellID) ~= "number" then return end
+		local _, sid = ns.safe(C_Item and C_Item.GetItemSpell or GetItemSpell, hearthPick)
+		if ns.isSecret(sid) or sid ~= spellID then return end
+		rollHearth()
+		if InCombatLockdown() then pending = true return end
+	elseif event == "TOYS_UPDATED" and hearthValid() then
+		-- (a new toy joins the draw at the next use)
+		return
+	end
 	apply()
 	refreshEditor()
 end)

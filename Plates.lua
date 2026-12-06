@@ -64,6 +64,8 @@ driver:SetScript("OnUpdate", function()
 		end
 	end
 end)
+-- (timed for /varuz perf)
+if ns.PerfWrap then driver:SetScript("OnUpdate", ns.PerfWrap("Nameplate checks", driver:GetScript("OnUpdate"))) end
 
 ---------------------------------------------------------------------------
 -- Quest data changed: each part keeps Questie answers per mob (is it a quest mob,

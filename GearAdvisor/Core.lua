@@ -651,8 +651,14 @@ local dirty = true
 local newUpgrades -- (below)
 local finish -- (below: gems and enchants)
 
+-- A swap has to be worth at least this much (0.05% of your DPS): smaller
+-- "gains" are rounding, and they made near-ties flip between solves.
+local function minGain(p) return math.max(0.5, (p and p.baseDps or 0) * 0.0005) end
+GA.MinGain = minGain
+
 local function solve(mode, wornSet, pool, upgraded)
 	local p = GA.Profile()
+	local MIN = minGain(p)
 	scoring = mode
 	-- the working set: slot -> candidate ({it, bag, slot, key} or worn {it, worn = slot})
 	local cur = {}
@@ -684,7 +690,7 @@ local function solve(mode, wornSet, pool, upgraded)
 						cur[slot] = c
 						local s = scoreSet(setOf(cur))
 						cur[slot] = old
-						if s - best > gain + 0.5 then gain, move = s - best, { slot, c } end
+						if s - best > gain + MIN then gain, move = s - best, { slot, c } end
 					end
 				end
 			end
@@ -707,7 +713,7 @@ local function solve(mode, wornSet, pool, upgraded)
 							local oa, ob = cur[a], cur[b]
 							cur[a], cur[b] = ca, cb
 							local s = scoreSet(setOf(cur))
-							if s > best + 0.5 then best = s else cur[a], cur[b] = oa, ob end
+							if s > best + MIN then best = s else cur[a], cur[b] = oa, ob end
 						end
 					end
 				end
@@ -1221,21 +1227,53 @@ function finish(mode, r, wornSet)
 		else byItem[s.it].ench = s.pick end
 	end
 	local function pct(v) return v / p.baseDps * 100 end
+	-- Gems: a gem gives the same wherever it sits, so only which gems the set
+	-- has matters. Every gem already in the set that the plan wants stays put,
+	-- in whatever piece it's in; only the sockets left over change. (Moving a
+	-- gem to another piece costs a new gem and changes nothing.)
+	local stillWant = {} -- gem id -> how many more the plan wants
+	local wantList = {}
+	local sockets = {} -- every socket of the set: { it, slot, gem }
+	local seenIt = {}
+	for _, s in ipairs(plan) do
+		if s.kind == "socket" then
+			stillWant[s.pick.id] = (stillWant[s.pick.id] or 0) + 1
+			wantList[#wantList + 1] = s.pick
+			if not seenIt[s.it] then
+				seenIt[s.it] = true
+				local gems = s.it.gems or {}
+				for i = 1, math.max(s.it.sockets or 0, #gems) do
+					sockets[#sockets + 1] = { it = s.it, slot = s.slot, gem = gems[i] }
+				end
+			end
+		end
+	end
+	for _, sk in ipairs(sockets) do
+		local id = sk.gem and sk.gem.id
+		if id and (stillWant[id] or 0) > 0 then
+			stillWant[id] = stillWant[id] - 1
+			sk.keep = true
+		end
+	end
+	local toPlace = {}
+	for _, o in ipairs(wantList) do
+		if (stillWant[o.id] or 0) > 0 then
+			stillWant[o.id] = stillWant[o.id] - 1
+			toPlace[#toPlace + 1] = o
+		end
+	end
+	-- empty sockets first (filling one is cheaper than replacing a gem)
+	local free = {}
+	for _, sk in ipairs(sockets) do if not sk.keep and not sk.gem then free[#free + 1] = sk end end
+	for _, sk in ipairs(sockets) do if not sk.keep and sk.gem then free[#free + 1] = sk end end
+	for i, o in ipairs(toPlace) do
+		local sk = free[i]
+		if not sk then break end
+		local old = sk.gem
+		todo[#todo + 1] = { slot = sk.slot, it = sk.it, kind = "gem", from = old and (old.name or "a gem"), to = o.name,
+			text = old and ("re-gem %s to %s"):format(old.name or "a gem", o.name) or ("add %s (empty socket)"):format(o.name) }
+	end
 	for it, want in pairs(byItem) do
-		-- gems: keep the ones already matching, change the rest
-		local have = {}
-		for _, g in ipairs(it.gems or {}) do have[#have + 1] = g end
-		local missing = {}
-		for _, o in ipairs(want.sockets) do
-			local found
-			for i, g in ipairs(have) do if g.id == o.id then found = i break end end
-			if found then table.remove(have, found) else missing[#missing + 1] = o end
-		end
-		for i, o in ipairs(missing) do
-			local old = have[i]
-			todo[#todo + 1] = { slot = want.slot, it = it, kind = "gem", from = old and (old.name or "a gem"), to = o.name,
-				text = old and ("re-gem %s to %s"):format(old.name or "a gem", o.name) or ("add %s (empty socket)"):format(o.name) }
-		end
 		-- enchant
 		local o = want.ench
 		if o then

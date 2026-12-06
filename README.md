@@ -8,9 +8,10 @@ Type `/varuz` in game to turn features on or off. `/varuz help` lists every comm
 
 - **Interface:** flat unit frames and nameplates, an XP readout, an info bar, tidy action bars, a chat look, and a minimap look with a button bag.
 - **Minimap button:** the Varuz Forever button on the minimap gathers the other addons' minimap buttons; click it to spread them out, Ctrl-click for the options, drag it around the minimap to move it. Varuz Forever is also in the game's addon menu by the minimap (click: options; right-click: set up the radial ring).
-- **Radial ring:** hold a key (Keybindings > Varuz Forever > Radial ring) to open a ring of your own spells, mounts, macros and items at the mouse; let go over one to use it. Works in combat. `/varuz ring` sets it up: drag things onto its slots.
+- **Radial ring:** hold a key (Keybindings > Varuz Forever > Radial ring) to open a ring of your own spells, mounts, macros and items at the mouse; let go over one to use it. Works in combat. `/varuz ring` sets it up: drag things onto its slots. Every ring starts with a random hearthstone slot: it uses one of the hearthstone toys you own, a different one each time (or your Hearthstone if you have none).
 - **Bags & loot:** one sorted bag and bank window, covered below. Also selling junk, a loot feed, fast loot and auto repair.
-- **Groups:** a target marker wheel and a nicer guild roster.
+- **Groups:** a target marker wheel, raid callouts and a nicer guild roster.
+- **Raid callouts:** a few seconds before a boss ability, its callout ("SOAK IN 5") shows big in the middle of your screen with the raid warning sound; only you see it. It times them from Deadly Boss Mods' bars. `/varuz rc` lists every callout by raid, dungeon and boss, with a Test button for each; `/rc` turns them on or off. While the old RaidCallouts addon is loaded, it shows them instead.
 - **Travel:** map markers, guild-shared markers, a flight master shortcut, keeping tracking on after death, one-button fishing, a random favorite mount key, and number keys for NPC dialogs.
 - **Achievements:** VAchieve (`/va`), covered below.
 

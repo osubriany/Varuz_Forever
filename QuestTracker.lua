@@ -1,9 +1,10 @@
 -- Varuz_Forever: a tidier quest list (from Zyde Forever's quest tracker).
---   This zone         - quests with an objective here, by level
+--   This zone         - quests with an objective here, nearest first
 --                       (finished ones stay in their zone's list, marked
 --                       "Ready to turn in")
---   Other zones       - everything else, folded away (click the heading)
--- The mark on a heading cycles that list: nearest, highest level, lowest level.
+--   Other zones       - everything else, folded away (click the heading),
+--                       grouped under each quest's zone (click one to fold it)
+-- The mark on a heading switches that list: nearest first, or highest level.
 -- Finished objective lines are hidden; only what's left to do shows.
 -- Each quest has a level badge in its difficulty color.
 -- Dims in combat.
@@ -157,6 +158,22 @@ local function readTasks(out)
 	end
 end
 
+-- The zone a quest is in: its map, else the quest log heading it's under.
+local zoneNames = {}
+local function questZone(questID, header)
+	local map = GetQuestUiMapID and plain(safe(GetQuestUiMapID, questID))
+	if type(map) == "number" and map > 0 then
+		local name = zoneNames[map]
+		if name == nil then
+			local info = C_Map and C_Map.GetMapInfo and safe(C_Map.GetMapInfo, map)
+			name = type(info) == "table" and plain(info.name) or false
+			zoneNames[map] = name
+		end
+		if name then return name end
+	end
+	return header or "Other"
+end
+
 local function readLog()
 	local quests = {}
 	local zoneName = GetRealZoneText and GetRealZoneText()
@@ -178,6 +195,8 @@ local function readLog()
 					objectives = objectivesOf(questID), dist = questDistance(questID),
 					here = plain(info.isOnMap) == true or plain(info.hasLocalPOI) == true or (header ~= nil and header == zoneName),
 				}
+				local q = quests[#quests]
+				if not q.here then q.zone = questZone(questID, header) end
 			end
 		end
 	end
@@ -405,20 +424,19 @@ local function setFold(key, v)
 	db().questFold[key] = v and true or false
 end
 
--- Each heading cycles nearest, then highest level, then lowest level.
-local SORT_NEXT = { low = "dist", dist = "high", high = "low" }
+-- Each heading switches between nearest first and highest level first.
+local SORT_NEXT = { dist = "high", high = "dist" }
 -- (small game icons, not "•" "↓" "↑": the game's font has none of those and draws an empty box)
 local SORT_MARK = {
 	dist = "|TInterface\\COMMON\\Indicator-Gray:12:12|t",
 	high = "|TInterface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up:14:14|t",
-	low = "|TInterface\\ChatFrame\\UI-ChatIcon-ScrollUp-Up:14:14|t",
 }
-local SORT_TIP = { dist = "Nearest first", high = "Highest level first", low = "Lowest level first" }
-local SORT_NEXT_TIP = { dist = "Click for highest level", high = "Click for lowest level", low = "Click for nearest" }
+local SORT_TIP = { dist = "Nearest first", high = "Highest level first" }
+local SORT_NEXT_TIP = { dist = "Click for highest level", high = "Click for nearest" }
 local function sortMode(key)
 	local v = (db().questLevelSort or {})[key]
-	if v == "high" or v == "dist" then return v end
-	return "low"
+	if v == "high" then return v end
+	return "dist" -- (also the old "lowest level first")
 end
 local function setSortMode(key, mode)
 	db().questLevelSort = db().questLevelSort or {}
@@ -685,6 +703,8 @@ refresh = function()
 			local mode = sortMode(g.key)
 			h.sort:SetSize(Q(16), Q(16))
 			h.sort.label:SetText(SORT_MARK[mode])
+			h.sort:Show()
+			h.text:SetPoint("LEFT", 6, 0)
 			h.sort:SetScript("OnEnter", function(self)
 				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 				GameTooltip:AddLine(SORT_TIP[mode], 1, 0.9, 0.55)
@@ -703,8 +723,7 @@ refresh = function()
 			end)
 			h:Show()
 			y = y - Q(18)
-			if not isFolded then
-				for _, q in ipairs(list) do
+			local function drawQuest(q)
 					ri = ri + 1
 					local r = questRow(ri)
 					r.quest = q
@@ -761,7 +780,39 @@ refresh = function()
 					r:SetPoint("RIGHT", content, "RIGHT", -4, 0) -- (room for the scroll bar)
 					r:Show()
 					y = y - height
+			end
+			if not isFolded and g.key == "other" then
+				-- one heading per zone, zones in the order of their first quest
+				local zones, byZone = {}, {}
+				for _, q in ipairs(list) do
+					local z = q.zone or "Other"
+					if not byZone[z] then byZone[z] = {} zones[#zones + 1] = z end
+					local zl = byZone[z]
+					zl[#zl + 1] = q
 				end
+				for _, z in ipairs(zones) do
+					local key = "zone:" .. z
+					hi = hi + 1
+					local zh = headRow(hi)
+					zh.key = key
+					local zFolded = folded(key) and true or false
+					zh.text:SetFormattedText("%s %s (%d)", zFolded and "+" or "-", z, #byZone[z])
+					zh.text:SetTextColor(0.85, 0.78, 0.55)
+					zh.text:SetPoint("LEFT", 14, 0)
+					zh.sort:Hide()
+					zh:SetHeight(Q(16))
+					zh:ClearAllPoints()
+					zh:SetPoint("TOPLEFT", content, "TOPLEFT", 0, y)
+					zh:SetPoint("RIGHT", content, "RIGHT")
+					zh:SetScript("OnClick", function() setFold(key, not folded(key)) refresh() end)
+					zh:Show()
+					y = y - Q(16)
+					if not zFolded then
+						for _, q in ipairs(byZone[z]) do drawQuest(q) end
+					end
+				end
+			elseif not isFolded then
+				for _, q in ipairs(list) do drawQuest(q) end
 			end
 			y = y - 4
 		end

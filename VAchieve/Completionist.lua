@@ -193,6 +193,8 @@ local function schedule(delay)
     C_Timer.After(wait, function()
         pending = false
         lastRun = GetTime()
+        -- window closed: rebuild when it opens instead
+        if not ns:InUse() then X.stale = true return end
         X:Rebuild()
     end)
 end
@@ -208,7 +210,11 @@ f:SetScript("OnEvent", function(_, ev)
             pcall(f.RegisterEvent, f, e)
         end
         C_Timer.After(3, function() X:Rebuild(true) end)
-        C_Timer.NewTicker(60, function() if X:On() then X:Rebuild() end end)
+        C_Timer.NewTicker(60, function()
+            if not X:On() then return end
+            if not ns:InUse() then X.stale = true return end
+            X:Rebuild()
+        end)
         return
     end
     if X:On() then schedule(1) end

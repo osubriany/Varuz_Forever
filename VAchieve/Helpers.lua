@@ -917,13 +917,13 @@ ev:SetScript("OnEvent", function(_, e, arg)
             hooksecurefunc("MerchantFrame_UpdateMerchantInfo", function() H:UpdateMerchantGlow() end)
         end
         C_Timer.After(6, function() H:BuildIndex() end)
-        C_Timer.NewTicker(1, function()
+        C_Timer.NewTicker(1, (varuz.PerfWrap or function(_, fn) return fn end)("VAchieve helper cards (every 1 s)", function()
             H:Evaluate()
             if WorldMapFrame and WorldMapFrame:IsShown() then
                 H.mapAcc = (H.mapAcc or 0) + 1
                 if H.mapAcc % 2 == 0 then H:UpdateMapBadges() end
             end
-        end)
+        end))
     elseif e == "ADDON_LOADED" then
         if WorldMapFrame then H:HookMap() end
     elseif e == "CRITERIA_UPDATE" or e == "BAG_UPDATE_DELAYED" or e == "GROUP_ROSTER_UPDATE"

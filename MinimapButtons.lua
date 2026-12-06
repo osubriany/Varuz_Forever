@@ -1948,9 +1948,9 @@ ev:SetScript("OnEvent", function(_, event)
 	if event == "ADDON_LOADED" and not on() then return end
 	apply()
 end)
-C_Timer.NewTicker(2, function()
+C_Timer.NewTicker(2, (ns.PerfWrap or function(_, fn) return fn end)("Minimap buttons scan (every 2 s)", function()
 	if on() then scan() end
-end)
+end))
 ns.OnFeatureChanged(function(keyName)
 	if keyName == "buttonBag" then apply() end
 end)

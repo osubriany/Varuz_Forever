@@ -1160,6 +1160,25 @@ function ns:Dirty(reason)
     if self.UI and self.UI.Refresh then self.UI:Refresh() end
 end
 
+-- Is anyone looking at the route? The window, or the arrow set to show
+-- without it. Nobody: the route isn't planned again (the window or arrow
+-- opening plans it at once). Arrivals, rares and alarms still run.
+function ns:InUse()
+    if self.UI and self.UI.frame and self.UI.frame:IsShown() then return true end
+    local a = self.db and self.db.arrow
+    return a and a.shown and a.withWindow == false and true or false
+end
+
+-- The window or arrow just opened: plan with fresh data.
+function ns:OnShown()
+    if self.Completionist and self.Completionist.stale then
+        self.Completionist.stale = false
+        self.Completionist:Rebuild(true)
+    end
+    self:InvalidateState()
+    self.dirty = true
+end
+
 function ns:RequestSolve()
     if not self.Router then return end
     local tasks, stop = self:TasksInScope()
@@ -1338,6 +1357,8 @@ function ns:OnTick(elapsed)
     end
 
     if self.Router and self.Router:Busy() then return end
+    -- nobody's looking: plan again when the window opens (dirty stays set)
+    if not self:InUse() then return end
     local now = GetTime()
     local since = now - self.lastSolve
     local moved = ppos and self.lastSolvePos and self.Dist(ppos, self.lastSolvePos)
@@ -1389,6 +1410,7 @@ f:SetScript("OnEvent", function(_, ev, ...)
     elseif ev == "PLAYER_LOGIN" then
         if ns.Off() then f:UnregisterAllEvents() return end
         if ns.UI then ns.UI:Create() end
+        if ns.UI and ns.UI.frame then ns.UI.frame:HookScript("OnShow", function() ns:OnShown() end) end
         if ns.Arrow then ns.Arrow:Create() end
         C_Timer.After(2, function()
             ns:ResolveNamedMaps()

@@ -1363,12 +1363,12 @@ tot.name:SetJustifyH("LEFT")
 tot.name:SetWordWrap(false)
 tot.text:SetPoint("RIGHT", tot.hp, "RIGHT", -6, 0)
 tot:SetMovable(true)
-tot:HookScript("OnUpdate", function(self, elapsed)
+tot:HookScript("OnUpdate", (ns.PerfWrap or function(_, fn) return fn end)("Target of target", function(self, elapsed)
 	self.tick = (self.tick or 0) + elapsed
 	if self.tick < 0.2 or unlocked then return end
 	self.tick = 0
 	updateAll(self, false)
-end)
+end))
 
 -- On or off from the /varuz window (waits for the end of a fight: it's a secure frame).
 local function applyTot()
@@ -2462,7 +2462,7 @@ end)
 
 -- Party and raid range fade.
 if C_Timer and C_Timer.NewTicker then
-	C_Timer.NewTicker(0.5, function()
+	C_Timer.NewTicker(0.5, (ns.PerfWrap or function(_, fn) return fn end)("Unit frames: range and pet (every 0.5 s)", function()
 		for i = 1, 4 do
 			if party[i]:IsShown() then updateRange(party[i]) end
 		end
@@ -2473,7 +2473,7 @@ if C_Timer and C_Timer.NewTicker then
 		if pet:IsShown() and UnitExists("pet") and not unlocked then updateName(pet) updatePetXP() end
 		if player.combatOverlay then UF.UpdateCombat() end
 		if player.pvp and not UF.disabled then updatePvP(player) end
-	end)
+	end))
 end
 
 -- The target of target frame and the buff / debuff icons turn on and off right away from the /varuz window.

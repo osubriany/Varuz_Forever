@@ -188,6 +188,8 @@ holder:SetScript("OnUpdate", function(_, dt)
 		if l then tick(l, dt) end
 	end
 end)
+-- (timed for /varuz perf)
+if ns.PerfWrap then holder:SetScript("OnUpdate", ns.PerfWrap("Loot feed", holder:GetScript("OnUpdate"))) end
 
 local function look(l, size, dim, bgAlpha)
 	setFont(l.text, size)

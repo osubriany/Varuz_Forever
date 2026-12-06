@@ -106,7 +106,7 @@ end
 ev:SetScript("OnEvent", function(_, event)
 	if event == "QUEST_LOG_UPDATE" then wipe(cache) end
 	if event == "PLAYER_LOGIN" then
-		C_Timer.NewTicker(0.5, rebuild)
+		C_Timer.NewTicker(0.5, ns.PerfWrap and ns.PerfWrap("Quest mob key scan", rebuild) or rebuild)
 		-- First time: put it on Shift-T if nothing else uses that key.
 		VaruzForeverDB = VaruzForeverDB or {}
 		if not VaruzForeverDB.questMobKeySet and not GetBindingKey(KEY) and not InCombatLockdown() then

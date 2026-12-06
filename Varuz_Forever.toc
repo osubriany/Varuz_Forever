@@ -31,6 +31,7 @@ LootFeed.lua
 MapNotes.lua
 MapShare.lua
 MarkerWheel.lua
+RaidCallouts.lua
 Mounts.lua
 NpcKeys.lua
 Guild.lua

@@ -518,6 +518,7 @@ ev:SetScript("OnUpdate", function(_, dt)
 	wait = 0
 	if plainShown(targetRow) then paintTargetRow() end
 end)
+if ns.PerfWrap then ev:SetScript("OnUpdate", ns.PerfWrap("Marker wheel", ev:GetScript("OnUpdate"))) end -- (timed for /varuz perf)
 ns.OnFeatureChanged(function(k) if k == "markerWheel" then syncOn() end end)
 
 ns.MarkerWheel = {

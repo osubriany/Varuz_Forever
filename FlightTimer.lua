@@ -353,6 +353,8 @@ watcher:SetScript("OnUpdate", function(_, dt)
 	if onTaxi and chosen and not flight then takeOff()
 	elseif flight and onTaxi == false and GetTime() - flight.started > 3 then land() end
 end)
+-- (timed for /varuz perf)
+if ns.PerfWrap then watcher:SetScript("OnUpdate", ns.PerfWrap("Flight timer watch", watcher:GetScript("OnUpdate"))) end
 
 ns.OnFeatureChanged(function(k)
 	if k ~= "flightTimer" then return end

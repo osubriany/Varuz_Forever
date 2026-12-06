@@ -923,6 +923,8 @@ panel:SetScript("OnUpdate", function(_, dt)
 	paintTimes()
 	hideClock()
 end)
+-- (timed for /varuz perf)
+if ns.PerfWrap then panel:SetScript("OnUpdate", ns.PerfWrap("Minimap clock", panel:GetScript("OnUpdate"))) end
 
 local ev = CreateFrame("Frame")
 for _, e in ipairs({

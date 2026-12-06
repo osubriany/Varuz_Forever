@@ -209,6 +209,15 @@ end)
 ---------------------------------------------------------------------------
 GA.OnNewUpgrades = function(fresh)
 	local p = GA.Profile()
+	if not p then return end
+	-- only real upgrades: one that rounds to +0.0% isn't news
+	local kept = {}
+	for _, f in ipairs(fresh) do
+		local best = 0
+		for _, s in pairs(f.modes) do if s.gain > best then best = s.gain end end
+		if best / p.baseDps * 100 >= 0.1 then kept[#kept + 1] = f end
+	end
+	fresh = kept
 	for _, f in ipairs(fresh) do
 		local parts = {}
 		for _, mode in ipairs(GA.MODES) do

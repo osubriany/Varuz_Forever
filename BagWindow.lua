@@ -274,6 +274,11 @@ function categorize(info)
 	if classID == CLASS.armor and equipLoc and equipLoc ~= "" then return "Gear", "Gear" end
 	if isToy(id) then return "General", "Toys" end
 	if classID == CLASS.container or info.hasLoot then return "General", "Container" end
+	-- crest packs and the like ("Use: Collect 10 Hero Mistcrests"): only these
+	-- two classes are read from the tooltip, so laying out stays quick
+	if (classID == CLASS.consumable or classID == CLASS.misc) and ns.BagOpens and ns.BagOpens(info) then
+		return "General", "Container"
+	end
 	if classID == CLASS.key then return "General", "Keys" end
 	if classID == CLASS.housing then return "General", "Housing" end
 	if classID == CLASS.consumable then
@@ -470,6 +475,13 @@ local function isWuE(bag, slot)
 	return v
 end
 
+-- (for categorize, which sits above scan)
+function ns.BagOpens(info)
+	if type(info.bag) ~= "number" or type(info.slot) ~= "number" then return false end
+	local c = scan(info.bag, info.slot, info)
+	return c and c.opens or false
+end
+
 function scan(bag, slot, info)
 	local key = bag .. ":" .. slot
 	local c = scanCache[key]
@@ -489,6 +501,8 @@ function scan(bag, slot, info)
 				if text == COLLECT.cosmetic then c.cosmetic = true end
 				-- "Use: Study to increase your Midnight Leatherworking Knowledge by 2."
 				if text:find("Knowledge by %d") and text:find("^" .. COLLECT.use) then c.knowledge = true end
+				-- "Use: Collect 10 Hero Mistcrests." (crest packs and the like): opened with a click
+				if text:find("^" .. COLLECT.use .. " Collect %d") then c.opens = true end
 				if text:find(COLLECT.inSet) then c.inSet = true end
 				local track = text:match(COLLECT.track)
 				if track then c.track = track end
@@ -679,12 +693,13 @@ local function setMarks(b, info)
 		return
 	end
 	m.scrapNum:Hide()
-	-- A clam or bag of loot (right-click to open), or a lockbox still locked.
+	-- A clam or bag of loot (right-click to open), a pack that gives
+	-- currency ("Use: Collect 10 Hero Mistcrests"), or a lockbox still locked.
 	if c.locked then
 		m.tag:SetText("Lock")
 		m.tag:SetTextColor(1, 0.6, 0.2)
 		m.tag:Show()
-	elseif info.hasLoot then
+	elseif info.hasLoot or c.opens then
 		m.tag:SetText("Open")
 		m.tag:SetTextColor(0.4, 1, 0.4)
 		m.tag:Show()
@@ -1966,6 +1981,8 @@ altWatch:SetScript("OnUpdate", function()
 		end
 	end
 end)
+-- (timed for /varuz perf)
+if ns.PerfWrap then altWatch:SetScript("OnUpdate", ns.PerfWrap("Bags: watch (every frame)", altWatch:GetScript("OnUpdate"))) end
 
 -- Right-click a group's name at a banker: every item under it moves across
 -- (bags to the bank side shown, or bank to bags). The game's own deposit does

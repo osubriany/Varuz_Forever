@@ -417,6 +417,8 @@ driver:SetScript("OnUpdate", function(self)
         self:Hide()
     end
 end)
+-- (timed for /varuz perf)
+if varuz.PerfWrap then driver:SetScript("OnUpdate", varuz.PerfWrap("VAchieve route solve (one frame)", driver:GetScript("OnUpdate"))) end
 
 function Router:Busy() return co ~= nil end
 

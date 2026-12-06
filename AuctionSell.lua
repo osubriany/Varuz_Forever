@@ -123,6 +123,8 @@ local function scan()
 		for slot = 1, n do
 			local info = C_Container.GetContainerItemInfo(bag, slot)
 			local id = type(info) == "table" and num(info.itemID)
+			-- gray (poor) items are vendor trash: never listed
+			if id and num(info.quality) == 0 then id = nil end
 			local c = id and slotFacts(bag, slot, info, id)
 			if c and c.valid then
 				do

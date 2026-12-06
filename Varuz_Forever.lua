@@ -140,6 +140,7 @@ local FEATURES = {
 	-- Groups
 	{ key = "radial", short = "your spells in a ring", label = "Radial ring", desc = "A ring of your own spells, mounts, macros and items. Hold: hold the Radial ring key (Keybindings > Varuz Forever), move toward a slot, and let go to use it. Click: hold the key to show the ring, click a slot to use it, and let go of the key to close it. Pick which with Use. Let go in the middle to cancel, in Hold. Works in combat. Set up puts things on it (or /varuz ring)" },
 	{ key = "markerWheel", short = "marks on the target", label = "Target markers", desc = "Hold the marker key and two rows of four icons show just under your cursor. Click one to mark your target. The red button removes the mark on your target, the gold ALL button removes every mark. World markers are a separate key: press it to show or hide the squares, click a square, then the ground" },
+	{ key = "raidCallouts", short = "boss warnings on screen", label = "Raid callouts", desc = "A few seconds before a boss ability, its callout (\"SOAK IN 5\") shows big in the middle of the screen with the raid warning sound. Only you see it. Timed from Deadly Boss Mods' bars. Browse lists every callout by raid, dungeon and boss (or /varuz rc); /rc turns them on or off", conflict = "RaidCallouts" },
 	{ key = "guildRoster", short = "class colors, levels, zones", label = "Guild member list", desc = "In the Guild & Communities window: online members' names in class colors, each member's level at the right, and their zone when you hover them" },
 	-- Bags & loot
 	{ key = "bagWindow", short = "one bag, sorted for you", label = "One bag window", desc = "All your bags in one window, sorted into sections: Junk; General (Perma, Quest, Toys, Container, Keys, Housing, Misc, Other); Gear (Gear, Crafted, Warband = Warbound until equipped, BoE); Prep (Food, Potions, Consumable); Profession (Cooking, Herb, Leather, Ores, Cloth..., Reagents, Recipes). Items work as in the normal bags. Alt-click an item to put it in Perma or take it out. Double-click a heading to fold it. At a banker the bank gets the same window, with a Bank / Warband button: right-click an item in your bags to move it to the side shown, or right-click a group name (Warband, Crafted...) to move all of it. Off while Baganator is loaded", conflict = "Baganator", reload = true },
@@ -204,6 +205,7 @@ ns.ADDONS = {
 	{ name = "Baganator", title = "Baganator", used = "While Baganator is loaded, the Varuz bag window stays off.", plain = true },
 	{ name = "SexyMap", title = "SexyMap", used = "While SexyMap is loaded, the Varuz minimap look stays off.", plain = true },
 	{ name = "!KalielsTracker", title = "Kaliel's Tracker", used = "While Kaliel's Tracker is loaded, the Varuz quest list stays off.", plain = true },
+	{ name = "RaidCallouts", title = "RaidCallouts", used = "While RaidCallouts is loaded, it shows the raid callouts and the Varuz ones stay off.", plain = true },
 	{ name = "DialogKey_Numy", title = "DialogKey", used = "While DialogKey is loaded, Varuz number keys for NPC options stay off.", plain = true },
 }
 
@@ -647,7 +649,9 @@ local CATEGORIES = {
 		{ "autoRepair", children = { "guildRepair" } },
 	} },
 	{ "Groups", {
-		"markerWheel", "guildRoster",
+		"markerWheel",
+		{ "raidCallouts", children = {}, button = { label = "Browse", click = function() if ns.RaidCallouts then ns.RaidCallouts.Toggle() end end } },
+		"guildRoster",
 	} },
 	{ "Travel", {
 		{ "waypoint", children = { "waypointNavigator", "waypointSound", "waypointClear", "waypointAutoTrack", "waypointCombatFade", "waypointHideVAArrow" } },
@@ -1158,6 +1162,7 @@ ns.VaruzCommands = {
 	{ cmd = "/varuz waypoint", about = "Waypoint marker size and label distance: /varuz waypoint scale 1.2, /varuz waypoint near 60. /way x y [name] sets a map pin." },
 	{ cmd = "/varuz perf", about = "Which part of Varuz Forever was slowest since login (for stutter reports). /varuz perf reset clears it." },
 	{ cmd = "/varuz errors", about = "Show the last Lua errors from any addon, even with error pop-ups turned off." },
+	{ cmd = "/varuz rc", about = "Raid callouts: every callout by raid, dungeon and boss, with a Test button. /rc turns them on or off." },
 	{ cmd = "/varuz ring", about = "Set up the radial ring: drag spells, mounts, macros and items onto it." },
 	{ cmd = "/varuz minimapreset", about = "Put the minimap back in the top-right corner." },
 	{ cmd = "/varuz minimapdebug", about = "Where the minimap and its cluster are, and the saved spot." },
@@ -1277,6 +1282,8 @@ SlashCmdList.VARUZFOREVER = function(msg)
 				print(("  |cffff6650%s%s|r %s"):format(e.at, e.count > 1 and (" x" .. e.count) or "", e.text))
 			end
 		end
+	elseif msg == "rc" or msg == "callouts" then
+		if ns.RaidCallouts then ns.RaidCallouts.Toggle() end
 	elseif msg == "ring" then
 		if ns.Radial then ns.Radial.ToggleEditor() end
 	elseif msg == "minimapreset" then

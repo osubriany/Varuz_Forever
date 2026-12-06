@@ -112,6 +112,7 @@ function Arrow:Create()
         acc = 0
         Arrow:Update()
     end)
+    if varuz.PerfWrap then f:SetScript("OnUpdate", varuz.PerfWrap("VAchieve arrow", f:GetScript("OnUpdate"))) end
     self:Refresh()
 end
 

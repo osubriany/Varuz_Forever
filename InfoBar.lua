@@ -828,6 +828,8 @@ bar:SetScript("OnUpdate", function(_, dt)
 	elapsed = 0
 	update(false)
 end)
+-- (timed for /varuz perf)
+if ns.PerfWrap then bar:SetScript("OnUpdate", ns.PerfWrap("Info bar", bar:GetScript("OnUpdate"))) end
 
 ns.OnFeatureChanged(function(key) if key == "infoBar" then update(true) end end)
 function ns.RefreshInfoBar() update(true) end

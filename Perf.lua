@@ -66,6 +66,8 @@ local function wrapNamed()
 		end
 		if VA.UI then ns.PerfWrapMethod(VA.UI, "DoRefresh", "VAchieve window refresh") end
 		if VA.UI then ns.PerfWrapMethod(VA.UI, "OngoingData", "VAchieve Ongoing tab list") end
+		if VA.UI then ns.PerfWrapMethod(VA.UI, "Tick", "VAchieve window tick") end
+		if VA.Helpers then ns.PerfWrapMethod(VA.Helpers, "Evaluate", "VAchieve helper card check") end
 		if VA.Completionist then ns.PerfWrapMethod(VA.Completionist, "Rebuild", "VAchieve completionist rebuild") end
 		if VA.Extras then ns.PerfWrapMethod(VA.Extras, "CheckAlarms", "VAchieve alarms") end
 	end

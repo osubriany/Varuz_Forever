@@ -194,8 +194,23 @@ win:SetMovable(true)
 win:EnableMouse(true)
 win:SetClampedToScreen(true)
 win:RegisterForDrag("LeftButton")
+-- The game's own memory of a dragged frame also keeps its size, and put an
+-- old, shorter size back on the first open after a reload (the list then ran
+-- past the bottom). Only the position is saved, here.
+if win.SetDontSavePosition then win:SetDontSavePosition(true) end
 win:SetScript("OnDragStart", win.StartMoving)
-win:SetScript("OnDragStop", win.StopMovingOrSizing)
+win:SetScript("OnDragStop", function(self)
+	self:StopMovingOrSizing()
+	local x, y = self:GetLeft(), self:GetTop()
+	if x and y then GA.DB().winPos = { x, y } end
+end)
+win:HookScript("OnShow", function(self)
+	local pos = GA.DB().winPos
+	if pos then
+		self:ClearAllPoints()
+		self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", pos[1], pos[2])
+	end
+end)
 win:Hide()
 tinsert(UISpecialFrames, "VaruzForeverGearAdvisor") -- Escape closes it
 
@@ -372,10 +387,9 @@ local MAX_LIST = 440 -- taller than this scrolls
 local scroller = CreateFrame("ScrollFrame", nil, win)
 win.scroller = scroller
 scroller:SetPoint("TOPLEFT", 12, -TOP)
-scroller:SetPoint("RIGHT", -12, 0)
-scroller:SetHeight(100)
+scroller:SetPoint("BOTTOMRIGHT", -12, 18)
 local inner = CreateFrame("Frame", nil, scroller)
-inner:SetSize(W - 24, 100)
+inner:SetSize(W - 24, MAX_LIST)
 scroller:SetScrollChild(inner)
 scroller:EnableMouseWheel(true)
 scroller:SetScript("OnMouseWheel", function(self, delta)
@@ -387,6 +401,11 @@ end)
 win.more = win:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 win.more:SetPoint("BOTTOMRIGHT", -14, 4)
 win.more:SetText("scroll for more")
+win:SetScript("OnUpdate", function(self)
+	if not self.sizeChecks or self.sizeChecks <= 0 then return end
+	self.sizeChecks = self.sizeChecks - 1
+	if self.wantH and math.abs((self:GetHeight() or 0) - self.wantH) > 0.5 then self:SetHeight(self.wantH) end
+end)
 
 ---------------------------------------------------------------------------
 -- Rows. Entries are tables:
@@ -527,10 +546,12 @@ end
 
 local function showRows(list)
 	local y = 0
+	local made = false
 	for i, e in ipairs(list) do
 		if e.gap then
 			y = y + e.gap
 		else
+			if not rows[i] then made = true end
 			local b = rows[i] or newRow()
 			rows[i] = b
 			b:Show()
@@ -540,11 +561,18 @@ local function showRows(list)
 	for i = 1, #rows do if not list[i] or list[i].gap then rows[i]:Hide() end end
 	inner:SetHeight(math.max(1, y))
 	local h = math.min(y, MAX_LIST)
-	scroller:SetHeight(math.max(1, h))
-	win:SetHeight(TOP + math.max(h, 40) + 18)
+	win.wantH = TOP + math.max(h, 40) + 18
+	win:SetHeight(win.wantH)
+	win.sizeChecks = 10 -- (and again for a few frames, in case something else sizes it)
 	local max = math.max(0, y - h)
 	if scroller:GetVerticalScroll() > max then scroller:SetVerticalScroll(max) end
 	win.more:SetShown(scroller:GetVerticalScroll() < max - 2)
+	-- hand the list to the scroll frame again so it clips to the new size
+	if inner.lastH ~= y then inner.lastH = y scroller:SetScrollChild(inner) end
+	if scroller.UpdateScrollChildRect then scroller:UpdateScrollChildRect() end
+	-- Rows made this frame measure their text before it's drawn, and the first
+	-- open after a reload came out half drawn. Lay it out once more next frame.
+	if made then C_Timer.After(0, function() if win:IsShown() then win:Refresh() end end) end
 end
 
 ---------------------------------------------------------------------------
@@ -604,7 +632,12 @@ local function planRows(r, all, mode, p, out)
 	if #spendWorn > 0 then
 		table.sort(spendWorn, function(a, b) return a.gain > b.gain end)
 		out[#out + 1] = { gap = 6 }
-		out[#out + 1] = { header = "Spend crests on what you wear", right = GREY .. crestsHeld() .. "|r" }
+		local cost = {}
+		for _, s in ipairs(spendWorn) do cost[s.up.tier] = (cost[s.up.tier] or 0) + (s.up.cost or 0) end
+		local costText = {}
+		for tier, n in pairs(cost) do costText[#costText + 1] = n .. " " .. tier end
+		table.sort(costText)
+		out[#out + 1] = { header = "Spend crests on what you wear", right = GREY .. table.concat(costText, ", ") .. "|r" }
 		for _, s in ipairs(spendWorn) do
 			local base = s.cand.it.base
 			out[#out + 1] = {
@@ -700,13 +733,32 @@ end
 
 local function upgradeRows(r, mode, p, out)
 	local list = GA.UpgradeOptions(mode)
-	out[#out + 1] = { text = GREY .. ("The gain from one more upgrade rank on each piece of your %s set, best first. Crests you hold: %s.|r")
-		:format(GA.MODE_NAME[mode], crestsHeld() ~= "" and crestsHeld() or "none") }
+	out[#out + 1] = { text = GREY .. ("Crests you hold: %s.|r"):format(crestsHeld() ~= "" and crestsHeld() or "none") }
+	-- 1. what the plan already spends your crests on (the same as the Plan view)
+	local planned = {}
+	for _, s in ipairs(r.spend or {}) do planned[#planned + 1] = s end
+	table.sort(planned, function(a, b) return a.gain > b.gain end)
+	if #planned > 0 then
+		out[#out + 1] = { header = "Upgrade first: crests you can spend now", right = GREY .. "gain|r" }
+		for _, s in ipairs(planned) do
+			local base = s.cand.it.base
+			out[#out + 1] = {
+				link = base.link, icon = iconOf(base), title = base.link, gain = pct(s.gain, p),
+				sub = ("%s  %s  now %s%s\n%s"):format(GA.SLOT_NAME[s.slot], GREY .. "·|r", trackText(base),
+					s.worn and "" or (GREY .. ", in bags (swap it in)|r"), YELLOW .. upText(s.up):gsub("^u", "U") .. "|r"),
+				tip = "Upgrade it at the item upgrade vendor.",
+			}
+		end
+		out[#out + 1] = { gap = 6 }
+	end
+	-- 2. beyond that: one more rank on each piece of the planned set
 	if #list == 0 then
-		out[#out + 1] = { text = GREEN .. "Nothing in this set can be upgraded further.|r" }
+		out[#out + 1] = { text = GREEN .. "Nothing else in this set can be upgraded further.|r" }
 		return
 	end
-	out[#out + 1] = { header = "Upgrade first", right = GREY .. "per rank|r" }
+	out[#out + 1] = { header = #planned > 0 and "After that, as you earn crests" or "Upgrade first", right = GREY .. "per rank|r" }
+	out[#out + 1] = { text = GREY .. ("The gain from one more rank on each piece of your %s set%s, best first.|r")
+		:format(GA.MODE_NAME[mode], #planned > 0 and " (after the upgrades above)" or "") }
 	for i, u in ipairs(list) do
 		local it = u.it.base or u.it
 		out[#out + 1] = {
