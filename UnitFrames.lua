@@ -373,9 +373,13 @@ local function setHealthText(f, cur, maxv)
 		fs:SetText(plain(UnitIsGhost(unit)) and "Ghost" or "Dead")
 		return
 	end
+	-- player and pet: the percent only (no raw hit points)
+	local pctOnly = f.isRaid or ((unit == "player" or unit == "pet") and not f.isParty and not f.compact)
 	if not isSecret(cur) and not isSecret(maxv) then
 		local pct = (maxv and maxv > 0) and (cur / maxv * 100) or 0
-		if f.isRaid then
+		if pctOnly and unit == "player" and not f.isRaid then
+			fs:SetFormattedText("%.1f%%", pct) -- (the player frame: one decimal)
+		elseif pctOnly then
 			fs:SetFormattedText("%d%%", math.floor(pct + 0.5))
 		elseif f.isParty or f.compact then
 			fs:SetFormattedText("%d%% | %d", math.floor(pct + 0.5), cur)
@@ -387,7 +391,7 @@ local function setHealthText(f, cur, maxv)
 	-- Hidden values: let the game format them for us.
 	local pct = UnitHealthPercent and CurveConstants and CurveConstants.ScaleTo100
 		and safe(UnitHealthPercent, unit, false, CurveConstants.ScaleTo100)
-	if pct ~= nil and f.isRaid and pcall(fs.SetFormattedText, fs, "%.0f%%", pct) then return end
+	if pct ~= nil and pctOnly and pcall(fs.SetFormattedText, fs, (unit == "player" and not f.isRaid) and "%.1f%%" or "%.0f%%", pct) then return end
 	if pct ~= nil and pcall(fs.SetFormattedText, fs, "%.1f%% | %s", pct, cur) then return end
 	if not pcall(fs.SetFormattedText, fs, "%s", cur) then fs:SetText("") end
 end
