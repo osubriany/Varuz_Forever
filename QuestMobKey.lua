@@ -62,11 +62,13 @@ local function nearness(unit)
 end
 
 local lastText, count = "", 0
+-- (kept between runs: this runs twice a second and on every new nameplate)
+local found, order, lines = {}, {}, {}
 local function rebuild()
 	if InCombatLockdown() then return end
 	local text, n = "", 0
 	if on() then
-		local found, order = {}, {}
+		wipe(found) wipe(order) wipe(lines)
 		for _, unit in ipairs(ns.Plates.units()) do
 			if plain(UnitCanAttack("player", unit)) and plain(UnitIsDead(unit)) ~= true
 				and plain(UnitIsTapDenied(unit)) ~= true and plain(UnitIsPlayer(unit)) == false then
@@ -84,7 +86,7 @@ local function rebuild()
 		for name in pairs(found) do order[#order + 1] = name end
 		-- farthest first, nearest last (the last /targetexact that hits wins)
 		table.sort(order, function(a, b) return found[a] > found[b] end)
-		local lines = { "/cleartarget [exists,noharm][exists,dead]" }
+		lines[1] = "/cleartarget [exists,noharm][exists,dead]"
 		local first = math.max(1, #order - 5) -- (the macro has a length limit: the 6 nearest names)
 		for i = first, #order do lines[#lines + 1] = "/targetexact " .. order[i] end
 		lines[#lines + 1] = "/cleartarget [dead]"
@@ -118,6 +120,13 @@ ev:SetScript("OnEvent", function(_, event)
 				print("|cff40c8f0Varuz Forever|r: Shift-T targets the nearest quest mob or rare (change it in Keybindings > Varuz Forever).")
 			end
 		end
+	end
+	-- A pull shows many nameplates in one frame: one rebuild for all of them.
+	if event == "NAME_PLATE_UNIT_ADDED" then
+		if ev.queued then return end
+		ev.queued = true
+		C_Timer.After(0, function() ev.queued = false rebuild() end)
+		return
 	end
 	rebuild()
 end)

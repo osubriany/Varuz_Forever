@@ -2401,7 +2401,23 @@ local function disableUnitFrames()
 	raidHolder:Hide()
 end
 
+-- Health and power fire for every unit around (every nameplate in a pull):
+-- handled first, before the long list of rarer events below.
+ev.hot = { UNIT_HEALTH = true, UNIT_MAXHEALTH = true, UNIT_HEALTH_FREQUENT = true,
+	UNIT_POWER_UPDATE = true, UNIT_POWER_FREQUENT = true, UNIT_MAXPOWER = true }
 ev:SetScript("OnEvent", function(_, event, unit)
+	if ev.hot[event] then
+		if not unit then return end
+		local f = byUnit[unit]
+		if f then dispatch(f, event) end
+		local r = raidByUnit[unit]
+		if r and r ~= f then dispatch(r, event) end
+		return
+	end
+	if event == "UNIT_AURA" then
+		if unit == "pet" or unit == "target" or unit == "player" then auraChanged(unit) end
+		return
+	end
 	if event == "PLAYER_LOGIN" then
 		if not ns.F("unitFrames") then disableUnitFrames() return end
 		UF.styleAtLoad = UF.GetStyle() -- (the /varuz window asks for a reload when it changes)

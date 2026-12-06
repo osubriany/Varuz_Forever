@@ -1256,6 +1256,10 @@ function ns:OnShown()
     end
     self:InvalidateState()
     self.dirty = true
+    if self.recheckOnShow then
+        self.recheckOnShow = nil
+        self:ScheduleRecheck(0, true)
+    end
 end
 
 function ns:RequestSolve()
@@ -1385,6 +1389,8 @@ function ns:ScheduleRecheck(delay, syncObjectives)
     recheckPending = true
     C_Timer.After(delay or 0.5, function()
         recheckPending = false
+        -- nobody looking: catch up when the window or arrow opens
+        if not ns:InUse() then ns.recheckOnShow = true return end
         if recheckSync then
             recheckSync = false
             for _, nd in ipairs(ns.route) do ns:SyncObjectives(nd.task) end
@@ -1438,6 +1444,8 @@ function ns:OnTick(elapsed)
     if self.Router and self.Router:Busy() then return end
     -- nobody's looking: plan again when the window opens (dirty stays set)
     if not self:InUse() then return end
+    -- the arrow opened on its own (no OnShow): catch up skipped rechecks
+    if self.recheckOnShow then self.recheckOnShow = nil self:ScheduleRecheck(0, true) end
     local now = GetTime()
     local since = now - self.lastSolve
     local moved = ppos and self.lastSolvePos and self.Dist(ppos, self.lastSolvePos)
@@ -1532,7 +1540,7 @@ f:SetScript("OnEvent", function(_, ev, ...)
         end
     elseif ev == "AREA_POIS_UPDATED" then
         ns:ScanPOIs()
-        ns:RecheckRouteState()
+        if ns:InUse() then ns:RecheckRouteState() else ns.recheckOnShow = true end
     elseif ev == "CURRENCY_DISPLAY_UPDATE" then
         -- Luminous Dust (3385) comes from each Glowing Moth
         local cur, _, change = ...

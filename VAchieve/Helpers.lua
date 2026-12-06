@@ -75,18 +75,49 @@ local ITEM_HINTS = {
 }
 
 local index, indexAt = {}, 0
-local function addHint(name, hint)
+local function addHint(name, hint, into)
     if not name or secret(name) then return end
+    into = into or index
     local k = norm(name)
     if #k < 3 then return end
-    local list = index[k]
-    if not list then list = {}; index[k] = list end
+    local list = into[k]
+    if not list then list = {}; into[k] = list end
     for _, h in ipairs(list) do if h == hint then return end end
     list[#list + 1] = hint
 end
 
+-- The index of names (criteria, rares, items) that some achievement still
+-- needs. Reading every criterion of every achievement took 50+ ms, and it ran
+-- inside a vendor opening or a tooltip whenever the index was a minute old.
+-- Now it's built a few achievements a frame into a new table, swapped in when
+-- done (the old one answers meanwhile), and only when something changed:
+-- criteria or achievements (H.indexStale), or every 5 minutes.
+local buildCo
+local buildFrame = CreateFrame("Frame")
+buildFrame:Hide()
+buildFrame:SetScript("OnUpdate", function(self)
+    if not buildCo then self:Hide() return end
+    if InCombatLockdown() then return end -- (after the fight)
+    local ok, err = coroutine.resume(buildCo)
+    if not ok then buildCo = nil; self:Hide(); geterrorhandler()(err); return end
+    if coroutine.status(buildCo) == "dead" then buildCo = nil; self:Hide() end
+end)
+if varuz.PerfWrap then buildFrame:SetScript("OnUpdate", varuz.PerfWrap("VAchieve hint index (background)", buildFrame:GetScript("OnUpdate"))) end
 function H:BuildIndex()
-    wipe(index)
+    if buildCo then return end
+    H.indexStale = false
+    buildCo = coroutine.create(function() H:BuildIndexNow() end)
+    buildFrame:Show()
+end
+function H:BuildIndexNow()
+    local into = {}
+    local slice = debugprofilestop()
+    local function maybeYield()
+        if coroutine.running() == buildCo and debugprofilestop() - slice > 3 then
+            coroutine.yield()
+            slice = debugprofilestop()
+        end
+    end
     local ids, seen = {}, {}
     local function want(ref)
         local id = ns:ResolveAch(ref)
@@ -99,23 +130,28 @@ function H:BuildIndex()
     for _, id in ipairs(ids) do
         local name, done = achInfo(id)
         if name and not done then
-            for _, c in ipairs(missingCriteria(id)) do addHint(c.name, name) end
+            for _, c in ipairs(missingCriteria(id)) do addHint(c.name, name, into) end
         end
+        maybeYield()
     end
     -- task names (rares, treasures, lore) that aren't finished
     for _, t in ipairs(ns.Tasks) do
         if t.name and not t.dynamic and t.kind ~= "moth" and t.ach and not ns:IsDone(t) then
             local an = select(2, GetAchievementInfo(ns:ResolveAch(t.ach) or 0))
-            if an then addHint(t.name, an) end
+            if an then addHint(t.name, an, into) end
         end
+        maybeYield()
     end
-    for item, hint in pairs(ITEM_HINTS) do addHint(item, hint) end
+    for item, hint in pairs(ITEM_HINTS) do addHint(item, hint, into) end
+    index = into
     indexAt = GetTime()
 end
 
 function H:Hints(name)
     if not name or secret(name) then return nil end
-    if GetTime() - indexAt > 60 then self:BuildIndex() end
+    -- (never in here: a rebuild starts in the background, this answers now)
+    local age = GetTime() - indexAt
+    if (H.indexStale and age > 30) or age > 300 then self:BuildIndex() end
     return index[norm(name)]
 end
 
@@ -928,6 +964,7 @@ ev:SetScript("OnEvent", function(_, e, arg)
         if WorldMapFrame then H:HookMap() end
     elseif e == "CRITERIA_UPDATE" or e == "BAG_UPDATE_DELAYED" or e == "GROUP_ROSTER_UPDATE"
         or e == "ZONE_CHANGED" or e == "ZONE_CHANGED_NEW_AREA" then
+        if e == "CRITERIA_UPDATE" then H.indexStale = true end
         H.cardDirty = true
     elseif e == "GOSSIP_SHOW" then
         H.cardDirty = true
@@ -949,7 +986,7 @@ ev:SetScript("OnEvent", function(_, e, arg)
         for _, g in pairs(mglow) do g:Hide() end
         C_Timer.After(0.1, function() H:Evaluate() end)
     elseif e == "ACHIEVEMENT_EARNED" then
-        indexAt = 0
+        H.indexStale = true
         H.cardDirty = true
     end
 end)

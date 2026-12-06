@@ -124,6 +124,7 @@ local FEATURES = {
 	{ key = "targetTarget", short = "small frame by target", label = "Target of target", desc = "A small frame beside the target frame showing who your target is targeting (with the Varuz unit frames on). Shift-drag it to move it" },
 	{ key = "unitAuras", short = "icons on your frames", label = "Unit frame buffs / debuffs", desc = "Buff and debuff icons with time left on the Varuz unit frames: the target's debuffs (yours first) and buffs, your debuffs and buffs, and your pet's" },
 	{ key = "plates", short = "flat enemy nameplates", label = "Nameplates", desc = "Flat enemy nameplates in the unit frames' style, coloured by what the mob is: bosses blue, high priority (mini-bosses, a level above you) purple, elite casters magenta, other elites cyan, non-elites gray, and mobs you need for a quest orange. Out in the world your threat colours them during a fight; in dungeons the type colour stays. Full name above, level badge, raid marker, your debuffs with time left, and an aggro warning (AGGRO / LOOSE). Cast bars: channels blue, casts yellow, important casts orange-red with a white glow, uninterruptible dark gray, and a green border while your interrupt is ready, with who it is aimed at (YOU in red). Friendly nameplates keep the game's look. Off while Plater is loaded", conflict = "Plater", reload = true },
+	{ key = "plateQuestCount", short = "kills / loot left", label = "Quest count on nameplate", desc = "Out in the world, a mob you still need for a quest shows beside its nameplate a skull (kill it) or a bag (loot something from it) and your count, like 3/8 (or 45% for a progress bar). Read from the mob's tooltip, so it updates as you kill and loot (with Varuz nameplates on)" },
 	{ key = "comboPoints", short = "pips on your target", label = "Combo points on nameplate", desc = "Rogues and druids in cat form: a row of pips above your target's nameplate, one per combo point, gold to red, all red when full (with Varuz nameplates on)" },
 	{ key = "xp", short = "compact XP display", label = "XP readout", desc = "Small draggable XP % with rested XP, time to level and tooltip (replaces the XP bar). Hidden at max level", reload = true },
 	{ key = "restedWatch", short = "full rested alerts", label = "Rested XP watch", desc = "Remembers each character's rested XP and whether it logged out resting. At login: a note when this character's rested XP is full, and which of your other characters should be full by now. /varuz rested lists them all" },
@@ -633,7 +634,7 @@ local COL_W = 330
 local CATEGORIES = {
 	{ "Interface", {
 		{ "unitFrames", children = { "unitAuras", "targetTarget" }, choosers = { "frameStyle", "playerAuras" } },
-		{ "plates", children = { "comboPoints" } },
+		{ "plates", children = { "plateQuestCount", "comboPoints" } },
 		{ "xp", children = { "restedWatch" } },
 		"infoBar",
 		{ "questTracker", children = {}, choosers = { "questFont" } },
@@ -664,7 +665,7 @@ local CATEGORIES = {
 }
 
 local CHILD_LABEL = {
-	unitAuras = "Buffs / debuffs", targetTarget = "Target of target", comboPoints = "Combo points",
+	unitAuras = "Buffs / debuffs", targetTarget = "Target of target", plateQuestCount = "Quest count", comboPoints = "Combo points",
 	hideBars = "Hide bar art", hideMicroMenu = "Hide micro menu", barTidy = "Tidy keys & slots",
 	chatSkin = "Flat look", chatShort = "Short names", chatWhisper = "Whisper alert",
 	restedWatch = "Rested XP watch", guildRepair = "Guild funds first", bagOrder = "Bag order",

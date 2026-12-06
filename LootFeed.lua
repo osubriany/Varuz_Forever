@@ -182,14 +182,16 @@ local function tick(l, dt)
 	l:SetAlpha(a * (l.dim or 1))
 end
 
-holder:SetScript("OnUpdate", function(_, dt)
+-- Runs only while lines are up: off when the last one fades, on with a new one.
+holder.feedTick = function(_, dt)
 	for i = #lines, 1, -1 do
 		local l = lines[i]
 		if l then tick(l, dt) end
 	end
-end)
+	if #lines == 0 then holder:SetScript("OnUpdate", nil) end
+end
 -- (timed for /varuz perf)
-if ns.PerfWrap then holder:SetScript("OnUpdate", ns.PerfWrap("Loot feed", holder:GetScript("OnUpdate"))) end
+if ns.PerfWrap then holder.feedTick = ns.PerfWrap("Loot feed", holder.feedTick) end
 
 local function look(l, size, dim, bgAlpha)
 	setFont(l.text, size)
@@ -211,6 +213,7 @@ local function enter(l)
 	l:Show()
 	lines[#lines + 1] = l
 	layout()
+	if not holder:GetScript("OnUpdate") then holder:SetScript("OnUpdate", holder.feedTick) end
 end
 
 ---------------------------------------------------------------------------

@@ -1480,8 +1480,15 @@ local function refreshAltCovers()
 end
 local altWatch = CreateFrame("Frame")
 altWatch:RegisterEvent("MODIFIER_STATE_CHANGED")
-altWatch:SetScript("OnEvent", function(_, _, key)
-	if key == "LALT" or key == "RALT" then refreshAltCovers() end
+-- (these also wake the click covers below: see altWatch's OnUpdate)
+altWatch:RegisterEvent("CURSOR_CHANGED")
+altWatch:RegisterEvent("BAG_UPDATE_DELAYED")
+altWatch:RegisterEvent("ITEM_LOCK_CHANGED")
+altWatch:RegisterEvent("PLAYER_REGEN_ENABLED")
+altWatch.dirty = true
+altWatch:SetScript("OnEvent", function(_, event, key)
+	altWatch.dirty = true
+	if event == "MODIFIER_STATE_CHANGED" and (key == "LALT" or key == "RALT") then refreshAltCovers() end
 end)
 
 -- The game's own bag button for this slot. A secure click on it is a normal
@@ -1970,8 +1977,39 @@ local function refreshUses()
 		end
 	end
 end
+-- The click covers sit on the screen over each slot (not children of the
+-- window), so they must follow the slots. They used to be placed again every
+-- frame, every slot, bags open or not. Now only when something that moves or
+-- changes the slots happened: the window moved, its layout changed, a key,
+-- the cursor or the bags changed (the events above), plus a pass every
+-- quarter second to be safe.
+do
+	local function slotsSig()
+		local s = View.gen or 0
+		for _, v in pairs(views) do
+			local w = v.win
+			if w and w:IsShown() then
+				local n = v.used or 0
+				s = s + 1000 + (w:GetLeft() or 0) * 3 + (w:GetTop() or 0) * 5 + n * 7
+				local b1, bn = v.pool[1], v.pool[n]
+				if b1 then s = s + (b1:GetLeft() or 0) * 11 + (b1:GetTop() or 0) * 13 end
+				if bn then s = s + (bn:GetLeft() or 0) * 17 + (bn:GetTop() or 0) * 19 end
+			end
+		end
+		return s
+	end
+	function altWatch.SlotsMoved()
+		local now = GetTime()
+		local sig = slotsSig()
+		if altWatch.dirty or sig ~= altWatch.sig or now - (altWatch.at or 0) > 0.25 then
+			altWatch.dirty, altWatch.sig, altWatch.at = false, sig, now
+			return true
+		end
+		return false
+	end
+end
 altWatch:SetScript("OnUpdate", function()
-	refreshUses()
+	if altWatch.SlotsMoved() then refreshUses() end
 	-- The split box can open without the cursor changing. Show the drop slot then too.
 	local split = StackSplitFrame and StackSplitFrame:IsShown() and true or false
 	if split ~= altWatch.splitOpen then
@@ -4745,6 +4783,8 @@ ev:SetScript("OnEvent", function(_, event, isLogin, isReload)
 		-- gold and the upgrade crests you can still use (BagCrests.lua); after a
 		-- gear change, a moment later, once the new piece's tooltip is readable
 		local function foot()
+			-- (closed bags: their OnShow writes it when they open)
+			if not bagsView.win:IsShown() then return end
 			bagsView.win.money:SetText(ns.BagFootText and ns.BagFootText(moneyText()) or moneyText())
 			if bagsView.win.Flow then bagsView.win.Flow() end
 		end

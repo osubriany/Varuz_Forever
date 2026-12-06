@@ -14,8 +14,8 @@
 --   * aggro: a pulsing glow and "AGGRO" when a mob attacks you, "LOOSE" when you tank and one isn't on you (see updateThreat)
 --   * bosses (dungeon and raid): a purple bar (see isBoss)
 --   * warriors: the bar turns orange below 20% health (Execute range)
---   * quests (Questie): the quest icon, your count ("3/8") and the drop chance
---     together on the right, in place of Questie's own icon on the left
+--   * quest mobs (out in the world): orange, with a skull (kill) or bag (loot)
+--     and your count ("3/8") on the right, read from the mob's tooltip
 -- Friendly nameplates and object nameplates keep the game's look.
 -- The game's own plate is only made invisible (not removed), so it keeps working underneath.
 -- In dungeons and boss fights the game can hide health, threat and aura
@@ -670,8 +670,27 @@ end
 
 -- Needed for a quest you're on: the game's own tooltip for the mob has an
 -- unfinished quest objective line. Kept per mob until your quest log changes.
+-- The answer is what the plate's quest corner shows: { count = "3/8" or "45%",
+-- kind = "monster" / "item" / other } (or false: not a quest mob). The kind
+-- comes from the quest log objective with the same text.
 local questMobCache = {}
 local questRecolor = false
+local objKind -- objective text -> its type ("monster", "item", ...), built once per quest log change
+local function kindOf(text)
+	if not objKind then
+		objKind = {}
+		local n = C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetNumQuestLogEntries() or 0
+		for i = 1, n do
+			local info = C_QuestLog.GetInfo(i)
+			if info and not info.isHeader and info.questID then
+				for _, o in ipairs(C_QuestLog.GetQuestObjectives(info.questID) or {}) do
+					if type(o.text) == "string" and o.type then objKind[o.text] = o.type end
+				end
+			end
+		end
+	end
+	return objKind[text]
+end
 local function isQuestMob(unit)
 	local guid = plain(safe(UnitGUID, unit))
 	if type(guid) ~= "string" then return false end
@@ -682,8 +701,19 @@ local function isQuestMob(unit)
 	local QO = Enum and Enum.TooltipDataLineType and Enum.TooltipDataLineType.QuestObjective
 	if QO and type(data) == "table" and type(data.lines) == "table" then
 		for _, line in ipairs(data.lines) do
-			if isSecret(line.type) then break end
-			if line.type == QO and line.completed ~= true then v = true break end
+			-- hidden from addons right now (often in a fight): keep what the plate shows
+			if isSecret(line.type) or isSecret(line.leftText) then return nil end
+			if line.type == QO and line.completed ~= true then
+				local text = type(line.leftText) == "string" and line.leftText:gsub("^%s*%-?%s*", "") or ""
+				local have, need = text:match("(%d+)%s*/%s*(%d+)")
+				local pct = not have and text:match("(%d+)%%")
+				have, need = tonumber(have), tonumber(need)
+				v = {
+					count = (need and need > 1 and have) and (have .. "/" .. need) or (pct and pct .. "%") or nil,
+					kind = kindOf(text),
+				}
+				break
+			end
 		end
 	end
 	questMobCache[guid] = v
@@ -1181,49 +1211,14 @@ local function updateThreat(f)
 end
 
 ---------------------------------------------------------------------------
--- Quest corner (Questie): the quest icon, your count and the drop chance.
--- Questie's own icon on the plate is made invisible while ours shows.
+-- Quest corner: a skull for a kill objective, a bag for one you loot from
+-- it, and your count ("3/8", or "45%" for a progress bar) beside it. Read from
+-- the mob's tooltip (isQuestMob above), so it shows out in the world only.
 ---------------------------------------------------------------------------
-local TT
-local questCache = {} -- npcId -> { icon, count, drop } or false (cleared on quest changes, every 2 s)
+local QUEST_ICON = { monster = "Interface\\TargetingFrame\\UI-TargetingFrame-Skull", item = "Interface\\Icons\\INV_Misc_Bag_10" }
 
-local function npcFromGUID(guid)
-	guid = plain(guid)
-	if type(guid) ~= "string" then return nil end
-	local kind, _, _, _, _, id = strsplit("-", guid)
-	if (kind ~= "Creature" and kind ~= "Vehicle") or not id then return nil end
-	return tonumber(id)
-end
-
-local function questFor(npcId)
-	if not npcId or not TT then return nil end
-	local v = questCache[npcId]
-	if v ~= nil then return v or nil end
-	v = false
-	local tips = TT.lookupByKey and TT.lookupByKey["m_" .. npcId]
-	for _, tip in pairs(tips or {}) do
-		local obj = tip.objective
-		if obj then
-			if obj.Update then pcall(obj.Update, obj) end
-			if not obj.Completed then
-				local Q = _G.Questie
-				local icons = Q and Q.icons or {}
-				local isItem = obj.Type == "item"
-				local need, have = tonumber(obj.Needed), tonumber(obj.Collected)
-				v = {
-					icon = isItem and (icons.loot or "Interface\\Icons\\INV_Misc_Bag_10") or (icons.slay or "Interface\\TargetingFrame\\UI-TargetingFrame-Skull"),
-					count = (need and need > 1 and have) and (have .. "/" .. need) or nil,
-				}
-				if ns.QuestieDrops and ns.QuestieDrops.best then
-					local rate, odds = ns.QuestieDrops.best(npcId)
-					if rate then v.drop, v.dropRate, v.odds = rate, rate, odds end
-				end
-				break
-			end
-		end
-	end
-	questCache[npcId] = v
-	return v or nil
+local function questFor(f)
+	return f.questMob or nil
 end
 
 -- Questie's icon frame on a plate: a child with .Icon and .lastIcon.
@@ -1234,11 +1229,11 @@ local function questieIcon(plate)
 end
 
 local function updateQuest(f)
-	local q = questFor(npcFromGUID(safe(UnitGUID, f.unit)))
+	local q = questFor(f)
 	local qi = questieIcon(f.plate)
 	if qi then qi:SetAlpha(q and 0 or 1) end
-	if not q then f.quest:Hide() return end
-	f.quest.icon:SetTexture(q.icon)
+	if not q or not ns.F("plateQuestCount") then f.quest:Hide() return end
+	if QUEST_ICON[q.kind] then f.quest.icon:SetTexture(QUEST_ICON[q.kind]) else f.quest.icon:SetAtlas("QuestNormal") end
 	f.quest.count:SetText(q.count or "")
 	if q.drop and ns.F("questieDrops") then
 		local r = q.drop
@@ -1353,7 +1348,9 @@ end
 -- Quest mobs only out in the world (inside, the tooltip is hidden from addons).
 local function checkQuestMob(f)
 	local inside = plain(IsInInstance())
-	f.questMob = not inside and isQuestMob(f.unit) or false
+	if inside then f.questMob = false return end
+	local v = isQuestMob(f.unit)
+	if v ~= nil then f.questMob = v end -- (nil: hidden right now, keep the last answer)
 end
 
 local function updateAll(f)
@@ -1427,10 +1424,6 @@ local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
 ev:SetScript("OnEvent", function(_, event, unit)
 	if event == "PLAYER_LOGIN" then
-		if QuestieLoader and QuestieLoader.ImportModule then
-			local ok, m = pcall(QuestieLoader.ImportModule, QuestieLoader, "QuestieTooltips")
-			if ok and type(m) == "table" then TT = m end
-		end
 		for _, e in ipairs({ "NAME_PLATE_CREATED", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "UNIT_HEALTH", "UNIT_MAXHEALTH",
 			"UNIT_NAME_UPDATE", "UNIT_LEVEL", "UNIT_FACTION", "UNIT_FLAGS", "UNIT_CLASSIFICATION_CHANGED", "UNIT_AURA",
 			"UNIT_THREAT_SITUATION_UPDATE", "UNIT_THREAT_LIST_UPDATE", "QUEST_LOG_UPDATE", "UPDATE_SHAPESHIFT_FORM",
@@ -1439,11 +1432,8 @@ ev:SetScript("OnEvent", function(_, event, unit)
 			pcall(ev.RegisterEvent, ev, e)
 		end
 		for e in pairs(CAST) do pcall(ev.RegisterEvent, ev, e) end
-		-- Quest counts change without an event for each kill: re-read them every 2 s
-		-- (the saved Questie answers are dropped on the shared quest-change signal).
-		ns.Plates.OnQuestChange(function() wipe(questCache) end)
 		ns.Plates.Every(2, function()
-			for _, f in pairs(skinned) do updateQuest(f) updateAuras(f) end
+			for _, f in pairs(skinned) do updateAuras(f) end
 		end)
 		Kick.find()
 		Kick.update()
@@ -1499,15 +1489,15 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		return
 	end
 	if event == "QUEST_LOG_UPDATE" then
-		wipe(questCache)
-		for _, f in pairs(skinned) do updateQuest(f) end
-		-- Orange quest mobs: the log changes in bursts, so one re-read after them.
+		-- Orange quest mobs and their counts: the log changes in bursts (a kill
+		-- or a loot sends one), so one re-read after them.
 		if not questRecolor then
 			questRecolor = true
 			C_Timer.After(0.5, function()
 				questRecolor = false
 				wipe(questMobCache)
-				for _, f in pairs(skinned) do checkQuestMob(f) updateHealth(f) end
+				objKind = nil
+				for _, f in pairs(skinned) do checkQuestMob(f) updateHealth(f) updateQuest(f) end
 			end)
 		end
 		return

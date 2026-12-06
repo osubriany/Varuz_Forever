@@ -86,7 +86,8 @@ ev:SetScript("OnEvent", function(_, event, unit)
 	elseif event == "UPDATE_MOUSEOVER_UNIT" then check("mouseover")
 	elseif event == "UNIT_HEALTH" then
 		-- A rare we know of died: off the list.
-		if type(unit) == "string" and unit:find("^nameplate") and next(seen) and rareKind(unit) then
+		-- (fires for every unit around: the cheap "any rares known?" check first)
+		if next(seen) and type(unit) == "string" and unit:find("^nameplate") and rareKind(unit) then
 			local name = plain(UnitName(unit))
 			if name and seen[name] and plain(UnitIsDead(unit)) then seen[name] = nil end
 		end
