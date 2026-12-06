@@ -919,6 +919,15 @@ local function guideNote(job)
 	return ("\nIts dungeon loot shows Mythic 0 item levels; the gains GearAdvisor writes on each item there are for a %s drop."):format(GA.Loot.Level(job))
 end
 
+-- Dungeons: the higher share of drops that are upgrades first, then the
+-- bigger average gain a drop.
+local function dungeonFirst(a, b, mode)
+	local ca = (a.up[mode] or 0) / math.max(1, a.n)
+	local cb = (b.up[mode] or 0) / math.max(1, b.n)
+	if math.abs(ca - cb) > 1e-6 then return ca > cb end
+	return (a.avg[mode] or 0) > (b.avg[mode] or 0)
+end
+
 local function lootRows(r, mode, p, out)
 	local L = GA.Loot
 	local s = L.Settings()
@@ -940,7 +949,7 @@ local function lootRows(r, mode, p, out)
 	out[#out + 1] = { chips = raidOpts, label = "Raid", sel = s.raid, set = function(v) L.Set("raid", v) end }
 	out[#out + 1] = { chips = {
 		{ text = "As they drop", value = false, tip = "Score each drop at the item level it drops at." },
-		{ text = "Fully upgraded", value = true, tip = "Score each drop as if upgraded to the top of its track with crests: better for choosing what to chase long term." },
+		{ text = "Fully upgraded", value = true, tip = "Score each drop upgraded to the top of its track, against your gear upgraded to the top of its tracks too: a fair long-term comparison, whatever crests you hold today." },
 	}, label = "Score", sel = s.upgraded and true or false, set = function(v) L.Set("upgraded", v) end }
 	out[#out + 1] = { chips = {
 		{ text = "Best drops", value = "picks", tip = "The single drops that would help most, best first." },
@@ -982,6 +991,21 @@ local function lootRows(r, mode, p, out)
 		for _, e in ipairs(L.items) do
 			if not jobsSeen[e.job] then jobsSeen[e.job] = true jobList[#jobList + 1] = e.job end
 		end
+		-- dungeons by their chance of an upgrade (then average gain), raids after in order
+		local dsrc = {}
+		for _, src in ipairs(L.sources) do if src.job.kind == "dungeon" then dsrc[src.job] = src end end
+		local pos = {}
+		for i, job in ipairs(jobList) do pos[job] = i end
+		table.sort(jobList, function(a, b)
+			if a.kind ~= b.kind then return a.kind == "dungeon" end
+			if a.kind == "dungeon" and (dsrc[a] ~= nil) ~= (dsrc[b] ~= nil) then return dsrc[a] ~= nil end
+			if a.kind == "dungeon" and dsrc[a] and dsrc[b] and dsrc[a] ~= dsrc[b] then
+				local x, y = dsrc[a], dsrc[b]
+				if dungeonFirst(x, y, mode) then return true end
+				if dungeonFirst(y, x, mode) then return false end
+			end
+			return pos[a] < pos[b]
+		end)
 		for _, job in ipairs(jobList) do
 			local j = byJob[job] or {}
 			local ups = 0
@@ -1040,7 +1064,11 @@ local function lootRows(r, mode, p, out)
 		for _, g in ipairs(groups) do
 			local list = {}
 			for _, src in ipairs(L.sources) do if src.job.kind == g.kind then list[#list + 1] = src end end
-			table.sort(list, function(a, b) return (a.avg[mode] or 0) > (b.avg[mode] or 0) end)
+			if g.kind == "dungeon" then
+				table.sort(list, function(a, b) return dungeonFirst(a, b, mode) end)
+			else
+				table.sort(list, function(a, b) return (a.avg[mode] or 0) > (b.avg[mode] or 0) end)
+			end
 			if #list > 0 then
 				out[#out + 1] = { gap = 4 }
 				out[#out + 1] = { header = g.title .. "  " .. GREY .. "(" .. L.Level(list[1].job) .. ")|r", right = GREY .. "avg a drop|r" }

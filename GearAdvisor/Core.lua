@@ -962,6 +962,41 @@ function GA.MaxedCopy(it)
 end
 GA.TIER_SLOT = TIER_SLOT
 
+-- Like GA.GainForItem, for an item scored fully upgraded: against your set
+-- with every piece fully upgraded too, so both sides are compared at the top
+-- of their tracks (not a maxed drop against what your crests reach today).
+local maxedBase = {} -- mode -> { r = the result it was built from, set, score }
+function GA.GainForItemMaxed(it, mode)
+	local p = GA.Profile()
+	local r = results[mode]
+	if not (p and r and it and it.usable) then return nil end
+	local mb = maxedBase[mode]
+	if not mb or mb.r ~= r then
+		local set = {}
+		for slot, c in pairs(r.best) do set[slot] = GA.MaxedCopy(c.it.base or c.it) end
+		local was = scoring
+		scoring = mode
+		local sc = scoreSet(set)
+		scoring = was
+		mb = { r = r, set = set, score = sc }
+		maxedBase[mode] = mb
+	end
+	if mb.score == -math.huge then return nil end
+	local was = scoring
+	scoring = mode
+	local bestGain, bestSlot
+	for _, slot in ipairs(it.slots) do
+		local old = mb.set[slot]
+		mb.set[slot] = it
+		local s = scoreSet(mb.set)
+		mb.set[slot] = old
+		if s > -math.huge and (not bestGain or s - mb.score > bestGain) then bestGain, bestSlot = s - mb.score, slot end
+	end
+	scoring = was
+	if not bestGain then return nil end
+	return bestGain, bestSlot, bestGain / p.baseDps * 100
+end
+
 -- Why an item scores what it does in a slot of `mode`'s best set, against
 -- what that set has there now. A short list of "+0.8% Agility" style parts.
 function GA.Explain(it, slot, mode)

@@ -436,7 +436,10 @@ local function scoreAll()
 						local own = c.id and mine[mode][c.id]
 						local ownTop = own and ((s.upgraded and GA.MaxedCopy(own) or own).ilvl or 0)
 						if not own or (it.ilvl or 0) > ownTop then
-							local g, slot, pct = GA.GainForItem(it, mode)
+							-- fully upgraded: against your set fully upgraded too
+							local g, slot, pct
+							if s.upgraded then g, slot, pct = GA.GainForItemMaxed(it, mode)
+							else g, slot, pct = GA.GainForItem(it, mode) end
 							if g and (not bestG or g > bestG) then bestG, bestSlot, bestPct, bestIt, bestSame = g, slot, pct, c, own end
 						end
 						yieldIfLong()
