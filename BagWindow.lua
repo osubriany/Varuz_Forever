@@ -964,6 +964,10 @@ end
 -- A window of sorted bags. Two of them: your bags, and the bank.
 ---------------------------------------------------------------------------
 local View = {}
+-- Counts every change that can re-sort the bags other than items moving
+-- (marks, folds, options, re-read tooltips). Opening the bags skips the
+-- sort when this and the items are as they were at the last one.
+View.gen = 0
 View.__index = View
 local views = {}
 
@@ -1158,7 +1162,7 @@ function View:Button(i)
 		if mouse == "RightButton" and bagOrderOn() then cycleMark(info.itemID)
 		else togglePerma(info.itemID) end
 		for _, v in pairs(views) do
-			v.dirty = true
+			v.dirty = true View.gen = View.gen + 1
 			if v.win:IsShown() and not InCombatLockdown() then v:Layout() end
 		end
 	end)
@@ -2081,7 +2085,7 @@ function View:Head(i)
 	h.fold = function(btn)
 		if InCombatLockdown() then return end
 		collapsed()[btn.section] = not collapsed()[btn.section] or nil
-		for _, v in pairs(views) do v.dirty = true end
+		for _, v in pairs(views) do v.dirty = true View.gen = View.gen + 1 end
 		view:Layout()
 		if ns.RefreshBankMemory then ns.RefreshBankMemory() end
 	end
@@ -2236,6 +2240,7 @@ local specialMoves
 function View:Layout()
 	if InCombatLockdown() then self.dirty = true return end
 	self.dirty = false
+	self.layoutGen, self.layoutSig = View.gen, self:ItemSig()
 	local data, free, extra, reserve, slots, saved = gather(self.bags(), self.stackKey)
 	if self.omitKeys and self.omitKeys() and data.General then data.General.Keys = nil end
 	self.free, self.extraFree, self.slots = free, extra, slots
@@ -3292,7 +3297,7 @@ local function bagSlot(v, bag, x)
 	b:SetScript("OnClick", function(self, button)
 		if button == "LeftButton" and IsShiftKeyDown() and not cursorHolding() then
 			toggleBagContents(self.bag)
-			v.dirty = true
+			v.dirty = true View.gen = View.gen + 1
 			if not InCombatLockdown() then v:Layout() end
 			if v.stackKey == "bank" then syncBankRow() else paintBagSlots() end
 			return
@@ -3390,7 +3395,7 @@ local function buildBags()
 		if InCombatLockdown() then return end
 		db().bagKeysShown = not keysShown()
 		paintKeys()
-		v.dirty = true
+		v.dirty = true View.gen = View.gen + 1
 		v:Layout()
 	end)
 	keysBtn:SetScript("OnEnter", function(self)
@@ -3458,7 +3463,7 @@ local function buildBags()
 		print(P .. (type(link) == "string" and link or "item") .. (mark and " is marked as junk: it sells at vendors"
 			or " is no longer junk"))
 		junkBar:Hide()
-		for _, vw in pairs(views) do vw.dirty = true end
+		for _, vw in pairs(views) do vw.dirty = true View.gen = View.gen + 1 end
 		if not InCombatLockdown() then v:Layout() else v:Repaint() end
 		if ns.RefreshScrapPopup then ns.RefreshScrapPopup() end
 	end
@@ -3593,6 +3598,11 @@ local function buildBags()
 		win.money:SetText(ns.BagFootText and ns.BagFootText(moneyText()) or moneyText())
 		win.sellJunk:SetShown(MerchantFrame and MerchantFrame:IsShown() or false)
 		win.Flow()
+		-- Only bag events since the last sort, and the same items in the same
+		-- slots (a cooldown, a count that came back): no need to sort again.
+		if v.dirty and not InCombatLockdown() and v.layoutGen == View.gen and v.layoutSig and v.layoutSig == v:ItemSig() then
+			v.dirty = false
+		end
 		if v.dirty and not InCombatLockdown() then v:Layout() else v:Repaint() end
 	end)
 	win:SetScript("OnHide", function()
@@ -3613,7 +3623,7 @@ end
 -- shows, or the stacks fold back into one tile.
 function ns.BagWindowRestack()
 	for _, v in pairs(views) do
-		v.dirty = true
+		v.dirty = true View.gen = View.gen + 1
 		if v.win and v.win:IsShown() and not InCombatLockdown() then v:Layout() end
 	end
 end
@@ -4006,7 +4016,7 @@ local function buildBank()
 		if InCombatLockdown() then return end
 		db().bankSlotsShown = not bankBagsShown()
 		v:PlaceContent()
-		v.dirty = true
+		v.dirty = true View.gen = View.gen + 1
 		v:Layout()
 	end)
 	toggle:SetScript("OnEnter", function(self)
@@ -4033,7 +4043,7 @@ local function buildBank()
 				Side.view = Side.warband() and Enum.BankType.Character or Enum.BankType.Account
 				paintSide()
 				syncBankRow()
-				v.dirty = true
+				v.dirty = true View.gen = View.gen + 1
 				v:Layout()
 				if bagsView then bagsView:Repaint() end
 			end)
@@ -4046,6 +4056,11 @@ local function buildBank()
 		v:Place()
 		v.PaintSide()
 		syncBankRow()
+		-- Only bag events since the last sort, and the same items in the same
+		-- slots (a cooldown, a count that came back): no need to sort again.
+		if v.dirty and not InCombatLockdown() and v.layoutGen == View.gen and v.layoutSig and v.layoutSig == v:ItemSig() then
+			v.dirty = false
+		end
 		if v.dirty and not InCombatLockdown() then v:Layout() else v:Repaint() end
 	end)
 	-- Closing this window ends the bank visit, like closing the game's.
@@ -4329,7 +4344,7 @@ local function buildMemory()
 				togglePerma(self.itemID)
 				layoutMemory()
 				if bagsView and bagsView.win:IsShown() and not InCombatLockdown() then
-					bagsView.dirty = true
+					bagsView.dirty = true View.gen = View.gen + 1
 					bagsView:Layout()
 				end
 			end
@@ -4365,11 +4380,11 @@ local function buildMemory()
 			collapsed()[btn.section] = not collapsed()[btn.section] or nil
 			layoutMemory()
 			if InCombatLockdown() then
-				for _, v in pairs(views) do v.dirty = true end
+				for _, v in pairs(views) do v.dirty = true View.gen = View.gen + 1 end
 				return
 			end
 			for _, v in pairs(views) do
-				v.dirty = true
+				v.dirty = true View.gen = View.gen + 1
 				if v.win:IsShown() then v:Layout() end
 			end
 		end
@@ -4599,7 +4614,7 @@ function ns.OpenBankWindow()
 	if live and live:IsShown() then
 		gameBankShown = false
 		tuckGameBank(true)
-		bankView.dirty = true
+		bankView.dirty = true View.gen = View.gen + 1
 		bankView.win:Show()
 		if not InCombatLockdown() then bankView:Layout() else bankView:Repaint() end
 		return
@@ -4670,6 +4685,8 @@ ns.BagWindowRescan = function()
 	for k, c in pairs(scanCache) do
 		if c.gear or c.gear == nil then scanCache[k] = nil end
 	end
+	View.gen = View.gen + 1
+	if View.WarmSoon then View.WarmSoon() end
 	allChanged()
 end
 
@@ -4747,7 +4764,7 @@ ev:SetScript("OnEvent", function(_, event, isLogin, isReload)
 	if event == "BANKFRAME_OPENED" then
 		gameBankShown = false
 		tuckGameBank(true)
-		bankView.dirty = true
+		bankView.dirty = true View.gen = View.gen + 1
 		bankView.win:Show()
 		syncBankRow()
 		C_Timer.After(0.25, function()
@@ -4795,6 +4812,8 @@ ev:SetScript("OnEvent", function(_, event, isLogin, isReload)
 		-- What you can use, and what's an upgrade, may have changed: read the tooltips again.
 		wipe(scanCache)
 		wipe(beginsCache)
+		View.gen = View.gen + 1
+		if View.WarmSoon then View.WarmSoon() end
 		-- (a full sort, not just a repaint: the Upgrades section may change)
 		allChanged()
 		return
@@ -4804,6 +4823,7 @@ ev:SetScript("OnEvent", function(_, event, isLogin, isReload)
 		if ns.isSecret(itemID) or not waitingIds[itemID] then return end
 		waitingIds[itemID] = nil
 		if success == false then return end
+		View.gen = View.gen + 1 -- (its marks can be read now)
 		-- A bank open loads 100+ items in one frame. Each used to repaint the
 		-- bags on its own (a 6 MB, 130-300 ms hitch); now they share one pass.
 		if ev.infoPending then return end
@@ -4839,7 +4859,7 @@ if ns.OnFeatureChanged then
 		if key ~= "bagOrder" then return end
 		for _, v in ipairs({ bagsView, bankView }) do
 			if v then
-				v.dirty = true
+				v.dirty = true View.gen = View.gen + 1
 				if v.win:IsShown() and not InCombatLockdown() then v:Layout()
 				elseif v.win:IsShown() then v:Repaint() end
 			end
@@ -4848,6 +4868,52 @@ if ns.OnFeatureChanged then
 end
 
 -- timed for /varuz perf
+-- Read item tooltips ahead, a few ms a frame, while the bags are closed and
+-- you're out of combat. The first open after login (or after a change) used
+-- to read every one at once: ~230 ms and 18 MB.
+do
+	local warm = CreateFrame("Frame")
+	warm:Hide()
+	local co, t0 = nil, 0
+	local function work()
+		local bags = bagsView and bagsView.bags and bagsView.bags()
+		for _, bag in ipairs(type(bags) == "table" and bags or {}) do
+			for slot = 1, numSlots(bag) do
+				local info = C_Container.GetContainerItemInfo(bag, slot)
+				if type(info) == "table" and not ns.isSecret(info.hyperlink) and type(info.hyperlink) == "string" then
+					scan(bag, slot, info)
+				end
+				if debugprofilestop() - t0 > 3 then coroutine.yield() end
+			end
+		end
+	end
+	warm:SetScript("OnUpdate", function(self)
+		if InCombatLockdown() or not co then return end
+		if bagsView and bagsView.win:IsShown() then co = nil self:Hide() return end -- open: the sort reads them
+		t0 = debugprofilestop()
+		local ok, err = coroutine.resume(co)
+		if not ok then co = nil self:Hide() geterrorhandler()(err) return end
+		if coroutine.status(co) == "dead" then co = nil self:Hide() end
+	end)
+	local waiting = false
+	function View.WarmSoon()
+		if waiting then return end
+		waiting = true
+		C_Timer.After(1.5, function()
+			waiting = false
+			if not ns.F("bagWindow") or (bagsView and bagsView.win:IsShown()) then return end
+			co = coroutine.create(work)
+			warm:Show()
+		end)
+	end
+	local wev = CreateFrame("Frame")
+	wev:RegisterEvent("PLAYER_ENTERING_WORLD")
+	wev:RegisterEvent("BAG_UPDATE_DELAYED")
+	wev:SetScript("OnEvent", function(_, event)
+		if event == "PLAYER_ENTERING_WORLD" then C_Timer.After(4, View.WarmSoon) else View.WarmSoon() end
+	end)
+end
+
 if ns.PerfWrap then
 	View.Layout = ns.PerfWrap("Bags: sort and lay out", View.Layout)
 	View.Repaint = ns.PerfWrap("Bags: repaint", View.Repaint)

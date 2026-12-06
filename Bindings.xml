@@ -8,6 +8,10 @@
 	</Binding>
 	<Binding name="CLICK VaruzForeverButtonBagKey:LeftButton" category="Varuz Forever">
 	</Binding>
+	<Binding name="CLICK VaruzForeverRadialKey:RightButton" category="Varuz Forever">
+		-- Hold: the radial ring (Radial.lua). Let go over a slot to use it.
+		-- Right button, same as a bag right-click, so a bandage heals your target.
+	</Binding>
 	<Binding name="CLICK VaruzForeverMountKey:LeftButton" category="Varuz Forever">
 		-- Summons a random favorite mount (Mounts.lua).
 	</Binding>

@@ -405,6 +405,10 @@ local function computeDone(self, t)
     -- No readable criteria: fall back to manual marks, then hidden quests.
     if manual then return true end
     if t.q and C_QuestLog.IsQuestFlaggedCompleted(t.q) then return true end
+    -- warband collectibles (Glowing Moths): one picked up on any of your
+    -- characters counts for the achievement, so it's done here too
+    if t.q and t.acct and C_QuestLog.IsQuestFlaggedCompletedOnAccount
+        and C_QuestLog.IsQuestFlaggedCompletedOnAccount(t.q) then return true end
     return false
 end
 
@@ -1031,6 +1035,26 @@ function ns:MarkDone(t, silent)
     self:Dirty("done")
 end
 
+-- Something you just picked up (a Glowing Moth's Luminous Dust): the step of
+-- that kind you're standing at is done, whatever its quest flag says. Some
+-- spots' quest IDs in the data don't match the moth there, which used to send
+-- you back to moths you'd already taken.
+function ns:CreditNearest(kind, range)
+    local ppos = self:PlayerPos()
+    if not ppos then return end
+    local best, bestD
+    for _, t in ipairs(self.Tasks) do
+        if t.kind == kind and t.pts and not self:IsDone(t) then
+            local d = self.Dist(ppos, self:PointPos(t.pts[1]))
+            if d and d <= range and (not bestD or d < bestD) then best, bestD = t, d end
+        end
+    end
+    if best then
+        self:MarkDone(best, true)
+        self:Print("|cff5ce680" .. best.name .. " collected.|r")
+    end
+end
+
 function ns:Unmark(t)
     self.cdb.done[t.id] = nil
     self.cdb.skip[t.id] = nil
@@ -1408,6 +1432,13 @@ f:SetScript("OnEvent", function(_, ev, ...)
     elseif ev == "AREA_POIS_UPDATED" then
         ns:ScanPOIs()
         ns:RecheckRouteState()
+    elseif ev == "CURRENCY_DISPLAY_UPDATE" then
+        -- Luminous Dust (3385) comes from each Glowing Moth
+        local cur, _, change = ...
+        if type(cur) == "number" and not isSecret(cur) and cur == 3385
+            and type(change) == "number" and not isSecret(change) and change > 0 then
+            C_Timer.After(0.5, function() ns:InvalidateState() ns:CreditNearest("moth", 60) end)
+        end
     elseif ev == "MAJOR_FACTION_RENOWN_LEVEL_CHANGED" then
         ns:Dirty("renown")
     elseif ev == "BAG_UPDATE_DELAYED" or ev == "QUEST_ACCEPTED" or ev == "QUEST_REMOVED" or ev == "QUEST_LOG_UPDATE" then
@@ -1420,7 +1451,7 @@ for _, e in ipairs({
     "CRITERIA_UPDATE", "ACHIEVEMENT_EARNED", "CRITERIA_EARNED", "QUEST_TURNED_IN",
     "LOOT_CLOSED", "GOSSIP_CLOSED", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE",
     "VIGNETTES_UPDATED", "VIGNETTE_MINIMAP_UPDATED", "AREA_POIS_UPDATED",
-    "MAJOR_FACTION_RENOWN_LEVEL_CHANGED", "BAG_UPDATE_DELAYED",
+    "MAJOR_FACTION_RENOWN_LEVEL_CHANGED", "BAG_UPDATE_DELAYED", "CURRENCY_DISPLAY_UPDATE",
     "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_LOG_UPDATE",
 }) do
     pcall(f.RegisterEvent, f, e)

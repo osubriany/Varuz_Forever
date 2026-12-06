@@ -136,8 +136,9 @@ local FEATURES = {
 	{ key = "chatShort", short = "[T] [G] [P]", label = "Short channel names", desc = "Channel names cut down: [2. Trade - City] becomes [T], [Guild] [G], [Party] [P], and whispers read « Name: (from) and » Name: (to). Still clickable" },
 	{ key = "chatWhisper", short = "pink pulsing tab", label = "Whisper alert", desc = "A whisper that comes in while you aren't typing turns its chat tab pink and pulsing until you click the tab or start typing" },
 	{ key = "minimap", short = "zone and local time", label = "Minimap", desc = "A few looks for the minimap: Round, Gilded, or Square. Shift-drag the map to move it (/varuz minimapreset puts it back). The zone name sits under it, with your local time below. Off while SexyMap is loaded", conflict = "SexyMap", defaultOff = true },
-	{ key = "buttonBag", short = "one button, a key for the rest", label = "Minimap button bag", desc = "Gathers the other addon buttons on the minimap onto one button. Click that button to spread them out. Drag it around the minimap to move it. Hold Buttons at cursor (Keybindings > Varuz Forever) to open tradeskills, the game menu, and those buttons at the mouse", defaultOff = true },
+	{ key = "buttonBag", short = "one button, a key for the rest", label = "Minimap button bag", desc = "Gathers the other addon buttons on the minimap onto one button. Click that button to spread them out. Drag it around the minimap to move it. Hold Buttons at cursor (Keybindings > Varuz Forever) to open tradeskills, the game menu, and those buttons at the mouse. Ctrl-click it for these options" },
 	-- Groups
+	{ key = "radial", short = "your spells in a ring", label = "Radial ring", desc = "A ring of your own spells, mounts, macros and items. Hold: hold the Radial ring key (Keybindings > Varuz Forever), move toward a slot, and let go to use it. Click: hold the key to show the ring, click a slot to use it, and let go of the key to close it. Pick which with Use. Let go in the middle to cancel, in Hold. Works in combat. Set up puts things on it (or /varuz ring)" },
 	{ key = "markerWheel", short = "marks on the target", label = "Target markers", desc = "Hold the marker key and two rows of four icons show just under your cursor. Click one to mark your target. The red button removes the mark on your target, the gold ALL button removes every mark. World markers are a separate key: press it to show or hide the squares, click a square, then the ground" },
 	{ key = "guildRoster", short = "class colors, levels, zones", label = "Guild member list", desc = "In the Guild & Communities window: online members' names in class colors, each member's level at the right, and their zone when you hover them" },
 	-- Bags & loot
@@ -638,6 +639,7 @@ local CATEGORIES = {
 		{ group = "Chat", children = { "chatSkin", "chatShort", "chatWhisper" } },
 		{ "minimap", children = {}, choosers = { "minimapLook" } },
 		"buttonBag",
+		{ "radial", children = {}, choosers = { "radialUse" }, button = { label = "Set up", click = function() if ns.Radial then ns.Radial.ToggleEditor() end end } },
 	} },
 	{ "Bags & loot", {
 		{ "bagWindow", children = { "bagOrder" }, choosers = { "bagStacks", "bankStacks" } },
@@ -718,6 +720,23 @@ local CHOOSERS = {
 		options = function() return ns.UnitFrames and ns.UnitFrames.AURA_MODES or {} end,
 		get = function() return ns.UnitFrames and ns.UnitFrames.GetPlayerAuras() or "all" end,
 		set = function(k) if ns.UnitFrames then ns.UnitFrames.SetPlayerAuras(k) end end,
+		changed = function() return false end,
+	},
+	radialUse = {
+		label = "Use", parent = "radial", width = 110,
+		desc = "Hold uses whatever you let go of the key over. Click shows the ring only while the key is held, and a slot runs when you click it.",
+		options = function()
+			return {
+				{ key = "hold", label = "Hold", desc = "Hold the key, move toward a slot, and let go to use it. Let go in the middle to cancel." },
+				{ key = "click", label = "Click", desc = "Hold the key to show the ring. Click a slot to use it. Let go of the key to close it." },
+			}
+		end,
+		get = function() return (VaruzForeverDB and VaruzForeverDB.radialUse == "click") and "click" or "hold" end,
+		set = function(k)
+			VaruzForeverDB = VaruzForeverDB or {}
+			VaruzForeverDB.radialUse = k == "click" and "click" or "hold"
+			if ns.Radial and ns.Radial.Apply then ns.Radial.Apply() end
+		end,
 		changed = function() return false end,
 	},
 	bagStacks = stackChooser("bagStacks", "Stacks", "Your bags"),
@@ -1109,6 +1128,21 @@ local function toggleOptions()
 end
 ns.ToggleOptions = toggleOptions
 
+-- The game's addon menu (the button by the minimap clock): Varuz Forever's
+-- entry opens the options. Named in the .toc (AddonCompartmentFunc).
+function VaruzForever_OnCompartmentClick(_, button)
+	if button == "RightButton" and ns.Radial then ns.Radial.ToggleEditor() return end
+	toggleOptions()
+end
+function VaruzForever_OnCompartmentEnter(_, frame)
+	GameTooltip:SetOwner(frame, "ANCHOR_LEFT")
+	GameTooltip:AddLine("Varuz Forever")
+	GameTooltip:AddLine("Click: options", 1, 1, 1)
+	GameTooltip:AddLine("Right-click: set up the radial ring", 1, 1, 1)
+	GameTooltip:Show()
+end
+function VaruzForever_OnCompartmentLeave() GameTooltip:Hide() end
+
 ---------------------------------------------------------------------------
 -- Commands
 ---------------------------------------------------------------------------
@@ -1124,6 +1158,7 @@ ns.VaruzCommands = {
 	{ cmd = "/varuz waypoint", about = "Waypoint marker size and label distance: /varuz waypoint scale 1.2, /varuz waypoint near 60. /way x y [name] sets a map pin." },
 	{ cmd = "/varuz perf", about = "Which part of Varuz Forever was slowest since login (for stutter reports). /varuz perf reset clears it." },
 	{ cmd = "/varuz errors", about = "Show the last Lua errors from any addon, even with error pop-ups turned off." },
+	{ cmd = "/varuz ring", about = "Set up the radial ring: drag spells, mounts, macros and items onto it." },
 	{ cmd = "/varuz minimapreset", about = "Put the minimap back in the top-right corner." },
 	{ cmd = "/varuz minimapdebug", about = "Where the minimap and its cluster are, and the saved spot." },
 	{ cmd = "/varuz mapnotes", about = "How many map markers you have. Alt-click the map to add one." },
@@ -1242,6 +1277,8 @@ SlashCmdList.VARUZFOREVER = function(msg)
 				print(("  |cffff6650%s%s|r %s"):format(e.at, e.count > 1 and (" x" .. e.count) or "", e.text))
 			end
 		end
+	elseif msg == "ring" then
+		if ns.Radial then ns.Radial.ToggleEditor() end
 	elseif msg == "minimapreset" then
 		if ns.MinimapReset then ns.MinimapReset() end
 	elseif msg == "minimapdebug" then

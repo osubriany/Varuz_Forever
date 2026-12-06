@@ -7,6 +7,10 @@
 ## SavedVariablesPerCharacter: VAchieveCharDB
 ## OptionalDeps: TomTom
 ## X-License: GPL-3.0-or-later
+## IconTexture: Interface\AddOns\Varuz_Forever\Media\Minimap
+## AddonCompartmentFunc: VaruzForever_OnCompartmentClick
+## AddonCompartmentFuncOnEnter: VaruzForever_OnCompartmentEnter
+## AddonCompartmentFuncOnLeave: VaruzForever_OnCompartmentLeave
 
 # Core: helpers, feature switches, options window, /varuz. Style.lua next: other files use its edges as they load.
 Perf.lua
@@ -33,6 +37,7 @@ Guild.lua
 ChatLook.lua
 MinimapLook.lua
 MinimapButtons.lua
+Radial.lua
 
 # Quest list (from Zyde)
 QuestTracker.lua

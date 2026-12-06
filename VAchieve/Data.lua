@@ -667,7 +667,7 @@ local moths = {
 for i, m in ipairs(moths) do
     add{id="ha_moth" .. m[4], stop="harandar", kind="moth", name="Glowing Moth #" .. i,
         tldr=(m[6] and "Glowing Moth (inside the " .. (m[6]:find("waterfall") and "waterfall cave" or "cave") .. ")") or "Click the Glowing Moth.",
-        pts={{m[1], m[2], m[3]}}, q=m[4], renown={HARATI, m[5]}, indoor=m[6] and true or nil, work=4}
+        pts={{m[1], m[2], m[3]}}, q=m[4], acct=true, renown={HARATI, m[5]}, indoor=m[6] and true or nil, work=4}
 end
 
 -------------------------------------------------------------------------------

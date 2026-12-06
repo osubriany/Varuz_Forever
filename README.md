@@ -7,6 +7,8 @@ Type `/varuz` in game to turn features on or off. `/varuz help` lists every comm
 ## What's in it
 
 - **Interface:** flat unit frames and nameplates, an XP readout, an info bar, tidy action bars, a chat look, and a minimap look with a button bag.
+- **Minimap button:** the Varuz Forever button on the minimap gathers the other addons' minimap buttons; click it to spread them out, Ctrl-click for the options, drag it around the minimap to move it. Varuz Forever is also in the game's addon menu by the minimap (click: options; right-click: set up the radial ring).
+- **Radial ring:** hold a key (Keybindings > Varuz Forever > Radial ring) to open a ring of your own spells, mounts, macros and items at the mouse; let go over one to use it. Works in combat. `/varuz ring` sets it up: drag things onto its slots.
 - **Bags & loot:** one sorted bag and bank window, covered below. Also selling junk, a loot feed, fast loot and auto repair.
 - **Groups:** a target marker wheel and a nicer guild roster.
 - **Travel:** map markers, guild-shared markers, a flight master shortcut, keeping tracking on after death, one-button fishing, a random favorite mount key, and number keys for NPC dialogs.
