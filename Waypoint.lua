@@ -224,19 +224,38 @@ local function build()
 	far.beamGlow:SetBlendMode("ADD")
 	far.beamGlow:SetSize(18, 420)
 	far.beamGlow:SetPoint("BOTTOM", far.d, "CENTER", 0, 6)
-	far.dist = text(far, 11)
-	far.dist:SetPoint("TOP", far.d, "BOTTOM", 0, -2)
-	far.name = text(far, 10)
-	far.name:SetPoint("TOP", far.dist, "BOTTOM", 0, -1)
-	far.name:SetTextColor(0.8, 0.82, 0.86)
+	-- The distance and name on a dark plate. It isn't shrunk with the diamond
+	-- (far away the text got too small to read), only by your marker scale.
+	far.lbl = CreateFrame("Frame", nil, root, "BackdropTemplate")
+	far.lbl:SetPoint("TOP", far.d, "BOTTOM", 0, -3)
+	-- rounded corners: the tooltip border, with the fill inset inside it
+	far.lbl:SetBackdrop({ bgFile = WHITE, edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 10,
+		insets = { left = 3, right = 3, top = 3, bottom = 3 } })
+	far.lbl:SetBackdropColor(0.05, 0.05, 0.07, 0.8)
+	far.lbl:SetBackdropBorderColor(0.35, 0.36, 0.4, 0.9)
+	far.lbl:Hide()
+	far.dist = text(far.lbl, 12)
+	far.dist:SetPoint("TOP", 0, -6)
+	far.name = text(far.lbl, 11)
+	far.name:SetPoint("TOP", far.dist, "BOTTOM", 0, -2)
+	far.name:SetTextColor(0.88, 0.9, 0.94)
+	-- fit the plate around the text
+	far.fit = function()
+		local hasName = (far.name:GetText() or "") ~= ""
+		far.name:SetShown(hasName)
+		local w = math.max(far.dist:GetStringWidth(), hasName and far.name:GetStringWidth() or 0)
+		local h = far.dist:GetStringHeight() + (hasName and (far.name:GetStringHeight() + 2) or 0)
+		far.lbl:SetSize(w + 16, h + 12)
+	end
 
 	-- near: a label above the spot, chevrons down to it
 	near = CreateFrame("Frame", nil, root, "BackdropTemplate")
 	near:SetPoint("BOTTOM", root, "CENTER", 0, 46)
-	near:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
+	near:SetBackdrop({ bgFile = WHITE, edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 10,
+		insets = { left = 3, right = 3, top = 3, bottom = 3 } }) -- (rounded, like the far label)
 	near:SetBackdropColor(0.05, 0.05, 0.07, 0.82)
 	near.title = text(near, 14)
-	near.title:SetPoint("TOP", 0, -7)
+	near.title:SetPoint("TOP", 0, -8)
 	near.line = text(near, 11)
 	near.line:SetPoint("TOP", near.title, "BOTTOM", 0, -3)
 	near.line:SetTextColor(0.78, 0.8, 0.84)
@@ -362,9 +381,10 @@ local function update(_, elapsed)
 			near.line:SetText(info.line or "")
 			local w = math.max(near.title:GetStringWidth() or 0, near.line:GetStringWidth() or 0)
 			if isSecret(w) or not num(w) then w = 160 end
-			near:SetSize(math.max(120, w + 24), info.line and 44 or 28)
+			near:SetSize(math.max(120, w + 24), info.line and 46 or 30)
 			for _, ch in ipairs(near.chev) do ch:SetVertexColor(c[1], c[2], c[3]) end
 			far.name:SetText(info.title or "")
+			far.fit()
 		end
 	end
 	navFrame = C_Navigation.GetFrame and C_Navigation.GetFrame()
@@ -420,6 +440,7 @@ local function update(_, elapsed)
 		root:Show()
 		if isNear then
 			far:Hide()
+			far.lbl:Hide()
 			near:SetScale(scale)
 			near:Show()
 			-- the chevrons step down, one after another
@@ -433,7 +454,9 @@ local function update(_, elapsed)
 			-- smaller the further it is
 			far:SetScale(scale * math.max(0.6, math.min(1, 1.25 - d / 1600)))
 			far:Show()
-			if textAge > 0.2 then far.dist:SetText(yards(d) .. eta(d)) end
+			far.lbl:SetScale(scale)
+			far.lbl:Show()
+			if textAge > 0.2 then far.dist:SetText(yards(d) .. eta(d)) far.fit() end
 		end
 	end
 	if textAge > 0.2 then textAge = 0 end
