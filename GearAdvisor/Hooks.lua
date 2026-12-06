@@ -372,6 +372,26 @@ end)
 ---------------------------------------------------------------------------
 -- Adventure Guide loot
 ---------------------------------------------------------------------------
+-- Dungeon loot in the Guide is listed at Mythic 0; score it as a drop from
+-- the key you picked in Where to get it ("@+10").
+local function keyGainText(link)
+	local L = GA.Loot
+	if not (L and L.GainAtKey and EJ_GetDifficulty and EJ_GetDifficulty() == 23) then return nil end
+	local key = L.Settings().key
+	if type(key) ~= "number" or key < 2 then return nil end
+	local g, it = L.GainAtKey(link, key)
+	if not g then
+		if it and not it.usable then return GREY .. "not for you|r" end
+		return nil
+	end
+	local parts = {}
+	for _, mode in ipairs(GA.MODES) do
+		local e = g[mode]
+		if e then parts[#parts + 1] = (e.pct > 0.05 and GREEN or GREY) .. ("%+.1f%%|r %s"):format(e.pct, mode == "st" and "ST" or "AoE") end
+	end
+	return table.concat(parts, "  ") .. GOLD .. "  @+" .. key .. "|r"
+end
+
 local function paintLootButton(frame, elementData, tries)
 	if not frame or InCombatLockdown() or not on() then return end
 	local link = frame.link
@@ -380,16 +400,38 @@ local function paintLootButton(frame, elementData, tries)
 		link = info and info.link
 	end
 	if not frame.varuzGA then
-		frame.varuzGA = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-		frame.varuzGA:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -6, 4)
-		frame.varuzGA:SetJustifyH("RIGHT")
+		-- on a dark pill with an outline: the Guide's parchment swallows plain text
+		local pill = frame:CreateTexture(nil, "OVERLAY", nil, 6)
+		pill:SetColorTexture(0.04, 0.04, 0.05, 0.82)
+		frame.varuzPill = pill
+		local fs = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		fs:SetDrawLayer("OVERLAY", 7)
+		local font, size = fs:GetFont()
+		if font then fs:SetFont(font, (size or 10) + 1, "OUTLINE") end
+		fs:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -8, 5)
+		fs:SetJustifyH("RIGHT")
+		pill:SetPoint("TOPLEFT", fs, "TOPLEFT", -4, 2)
+		pill:SetPoint("BOTTOMRIGHT", fs, "BOTTOMRIGHT", 4, -2)
+		frame.varuzGA = fs
 	end
-	local txt = type(link) == "string" and gainText(link, true)
+	local txt = type(link) == "string" and (keyGainText(link) or gainText(link, true))
 	if not txt and (tries or 0) < 3 and type(link) == "string" then
 		C_Timer.After(0.5, function() if frame:IsShown() then paintLootButton(frame, elementData, (tries or 0) + 1) end end)
 	end
 	frame.varuzGA:SetText(txt or "")
 	frame.varuzGA:SetShown(txt ~= nil)
+	frame.varuzPill:SetShown(txt ~= nil)
+	-- the Guide's armor type ("Polearms") sat under it: move it left of the pill
+	local at = frame.armorType
+	if at and at.GetPoint then
+		if not frame.varuzATPoint then frame.varuzATPoint = { at:GetPoint(1) } end
+		at:ClearAllPoints()
+		if txt then
+			at:SetPoint("RIGHT", frame.varuzPill, "LEFT", -6, 0)
+		else
+			at:SetPoint(unpack(frame.varuzATPoint))
+		end
+	end
 end
 EventUtil.ContinueOnAddOnLoaded("Blizzard_EncounterJournal", function()
 	local box = EncounterJournal and EncounterJournal.encounter and EncounterJournal.encounter.info

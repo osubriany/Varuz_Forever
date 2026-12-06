@@ -983,7 +983,86 @@ local function t_extraHere()
     return out
 end
 
+-------------------------------------------------------------------------------
+-- One achievement only (Alt-click in the achievement window): the route holds
+-- just its steps, the steps of achievements it needs (a meta's criteria), and
+-- the steps that turn in a quest one of them waits on. Re-plan goes back.
+-------------------------------------------------------------------------------
+local soloCache = { id = nil, set = nil, n = 0 }
+local function soloAchs(id, out, depth)
+    if out[id] or depth > 4 then return end
+    out[id] = true
+    local n = GetAchievementNumCriteria and GetAchievementNumCriteria(id) or 0
+    for i = 1, n do
+        local ok, _, ctype, done, _, _, _, _, asset = pcall(GetAchievementCriteriaInfo, id, i)
+        if ok and ctype == 8 and not done and type(asset) == "number" and not isSecret(asset) then
+            local _, _, _, achDone = GetAchievementInfo(asset)
+            if not achDone then soloAchs(asset, out, depth + 1) end
+        end
+    end
+end
+function ns:SoloSet()
+    local id = self.cdb.solo
+    if not id then return nil end
+    if soloCache.id == id and soloCache.set and soloCache.n == #self.Tasks then return soloCache.set end
+    local achs = {}
+    soloAchs(id, achs, 0)
+    local set = {}
+    for _, t in ipairs(self.Tasks) do
+        local a = t.ach and self:ResolveAch(t.ach)
+        if a and achs[a] then set[t] = true end
+    end
+    -- what those steps wait on: a quest another step turns in or walks through
+    local want = {}
+    for t in pairs(set) do
+        if t.after then
+            for _, q in ipairs(type(t.after) == "table" and t.after or { t.after }) do want[q] = true end
+        end
+    end
+    if next(want) then
+        for _, t in ipairs(self.Tasks) do
+            if not set[t] then
+                local hit = (t.quest and want[t.quest])
+                for _, q in ipairs(t.turnin or {}) do if want[q] then hit = true end end
+                for _, q in ipairs(t.chain or {}) do if want[q] then hit = true end end
+                if hit then set[t] = true end
+            end
+        end
+    end
+    soloCache.id, soloCache.set, soloCache.n = id, set, #self.Tasks
+    return set
+end
+-- back to the full route (Re-plan, /va replan, or the achievement is done)
+function ns:ClearSolo(quiet)
+    local id = self.cdb.solo
+    if not id then return false end
+    self.cdb.solo = nil
+    if self.cdb.soloScope then self.db.opts.scope = self.cdb.soloScope end
+    self.cdb.soloScope = nil
+    soloCache.id, soloCache.set = nil, nil
+    self:InvalidateState()
+    self:Dirty("solo")
+    if not quiet then
+        local _, name = GetAchievementInfo(id)
+        self:Print("Back to your full route" .. (name and (" (was only |cffffd24d" .. name .. "|r)") or "") .. ".")
+    end
+    return true
+end
+
 function ns:TasksInScope()
+    local solo = self:SoloSet()
+    if solo then
+        -- finished: the full route comes back by itself
+        local _, _, _, done = GetAchievementInfo(self.cdb.solo)
+        if done then
+            self:ClearSolo(true)
+            self:Print("Achievement done: back to your full route.")
+        else
+            local out = {}
+            for _, t in ipairs(self.Tasks) do if solo[t] then out[#out + 1] = t end end
+            return out, nil
+        end
+    end
     local scope = self.db.opts.scope
     local stop = scope ~= "all" and self:ActiveStop() or nil
     local out = {}
@@ -1506,6 +1585,7 @@ SlashCmdList.VACHIEVE = function(msg)
     elseif cmd == "back" or cmd == "prev" then
         if t then ns:Advance(t, -1) end
     elseif cmd == "replan" or cmd == "optimize" then
+        ns:ClearSolo()
         ns:InvalidateState(); ns:RequestSolve()
     elseif cmd == "scope" then
         if rest == "" or rest == "auto" or rest == "all" or ns.StopByKey[rest] then

@@ -460,8 +460,9 @@ local S_R, S_SETS, S_UNI, S_ALL, S_CNT, S_SPEND = {}, {}, {}, {}, {}, {}
 -- spend more crests of a tier than you have.
 ---------------------------------------------------------------------------
 local crestBudget = {} -- tier -> crests held, read when a solve starts
--- item levels above rank 1 on a 6-rank track (Midnight: 246/250/253/256/259/263)
-local UP_OFF = { 0, 4, 7, 10, 13, 17 }
+-- item levels above rank 1 on a 6-rank track (Midnight Season 2, Hero:
+-- 305/308/311/315/318/321; Myth 318 to 334)
+local UP_OFF = { 0, 3, 6, 10, 13, 16 }
 local function upgradeIlvls(it, steps, p)
 	local a, b = UP_OFF[it.upCur or 0], UP_OFF[(it.upCur or 0) + steps]
 	if it.upMax == #UP_OFF and a and b then return b - a end
@@ -937,6 +938,29 @@ function GA.GainFor(link)
 	end
 	return out, it
 end
+
+-- A read item (or a copy of one) against one mode: gain (DPS), slot, percent.
+-- (Where to get it: loot from the Adventure Guide, tier tokens, upgraded copies.)
+function GA.GainForItem(it, mode)
+	local p = GA.Profile()
+	if not (p and it) then return nil end
+	local g, slot = gainOf(it, mode)
+	if not g then return nil end
+	return g, slot, g / p.baseDps * 100
+end
+
+-- `it` upgraded to the top of its track (its own copy; `it` unchanged).
+function GA.MaxedCopy(it)
+	local p = GA.Profile()
+	if not (p and it and it.upCur and it.upMax and it.upCur < it.upMax) then return it end
+	local d = upgradeIlvls(it, it.upMax - it.upCur, p)
+	local up = grownCopy(it, 1.012 ^ d)
+	up.base = it.base or it
+	up.ilvl = (it.ilvl or 0) + d
+	up.upCur = it.upMax
+	return up
+end
+GA.TIER_SLOT = TIER_SLOT
 
 -- Why an item scores what it does in a slot of `mode`'s best set, against
 -- what that set has there now. A short list of "+0.8% Agility" style parts.

@@ -518,6 +518,10 @@ local function stateOf(s)
 			local r = inRange and plain(ns.safe(inRange, spell, "target"))
 			if r == false or r == 0 then return "range" end
 		end
+	elseif item and s.kind == "hearth" and hearthPick then
+		-- a toy isn't in your bags, so the item check always says no: ask the toy box
+		local usable = C_ToyBox and C_ToyBox.IsToyUsable and plain(ns.safe(C_ToyBox.IsToyUsable, hearthPick))
+		if usable == false then return "no" end
 	elseif item then
 		local isUsable = (C_Item and C_Item.IsUsableItem) or IsUsableItem
 		local usable = isUsable and plain(ns.safe(isUsable, item))

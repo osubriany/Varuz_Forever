@@ -1,7 +1,7 @@
 -- Auto repair. Opening a vendor that repairs fixes your gear when Auto repair
--- is on. Guild funds first pays the guild bank when that repair is available.
--- If it is not, Repair all uses your own gold. If the guild repair runs but
--- the guild can't cover the bill, your gold is left alone.
+-- is on. Guild funds first: the guild bank pays when your rank may repair
+-- from it and today's allowance (and the bank) covers the whole bill. If not,
+-- your own gold pays, and chat says why.
 
 local _, ns = ...
 
@@ -40,9 +40,25 @@ end
 -- true. A missing function, an error, a secret value, or false means the
 -- guild bank cannot pay, so the repair uses the player's gold instead.
 local function guildRepairAvailable()
+	if not (IsInGuild and IsInGuild()) then return false end
 	if type(CanGuildBankRepair) ~= "function" then return false end
 	local ok, can = pcall(CanGuildBankRepair)
 	if not ok or secret(can) or not can then return false end
+	return true
+end
+
+-- Can the guild pay the bill today? true, or false + why. The allowance is
+-- what your rank may still withdraw today (-1: no limit); the bank's own
+-- gold is only known once its window has been opened (0 until then).
+local function guildCovers(cost)
+	local left = GetGuildBankWithdrawMoney and plain(GetGuildBankWithdrawMoney())
+	if left and left >= 0 and left < cost then
+		return false, "today's guild repair allowance (" .. money(left) .. ") is short"
+	end
+	local bank = GetGuildBankMoney and plain(GetGuildBankMoney())
+	if bank and bank > 0 and bank < cost then
+		return false, "the guild bank is short"
+	end
 	return true
 end
 
@@ -68,15 +84,21 @@ local function repair()
 	if not cost or cost <= 0 then return end
 	tried = true
 	if ns.F("guildRepair") and guildRepairAvailable() then
-		if pcall(RepairAllItems, true) then
-			local left = plain(GetRepairAllCost())
-			if left and left > 0 then
-				say("guild funds didn't cover the repair (" .. money(cost) .. ")")
-			else
-				say("repaired for " .. money(cost) .. " from guild funds")
-			end
+		local covers, why = guildCovers(cost)
+		if covers and pcall(RepairAllItems, true) then
+			-- the bill updates a moment later: check it then
+			C_Timer.After(0.5, function()
+				local left = plain(GetRepairAllCost())
+				if left and left > 0 then
+					say("guild funds didn't cover it; paying with your gold")
+					payWithGold(left)
+				else
+					say("repaired for " .. money(cost) .. " from guild funds")
+				end
+			end)
 			return
 		end
+		if why then say(why .. "; paying with your gold") end
 	end
 	payWithGold(cost)
 end

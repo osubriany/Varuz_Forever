@@ -3482,7 +3482,6 @@ local function buildBags()
 		junkBar:Hide()
 		for _, vw in pairs(views) do vw.dirty = true View.gen = View.gen + 1 end
 		if not InCombatLockdown() then v:Layout() else v:Repaint() end
-		if ns.RefreshScrapPopup then ns.RefreshScrapPopup() end
 	end
 	junkBar:SetScript("OnReceiveDrag", dropped)
 	junkBar:SetScript("OnClick", dropped)
@@ -3501,111 +3500,6 @@ local function buildBags()
 		"Opens the bank from the last time you visited a banker. Your bags stay open. At a banker this opens the real bank. The label is how full the bank is.",
 		function() ns.OpenBankWindow() end)
 
-	-- Scrap list popup. Locals stay inside this function: BagWindow.lua is
-	-- already at the file-level local limit.
-	local pop = CreateFrame("Frame", nil, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-	pop:SetSize(300, 340)
-	pop:SetFrameStrata("HIGH")
-	pop:SetFrameLevel((win:GetFrameLevel() or 1) + 20)
-	pop:SetClampedToScreen(true)
-	pop:EnableMouse(true)
-	pop:SetToplevel(true)
-	if pop.SetBackdrop then
-		pop:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
-		pop:SetBackdropColor(0.06, 0.06, 0.07, 0.97)
-		pop:SetBackdropBorderColor(0, 0, 0, 1)
-	end
-	pop:Hide()
-	pop.title = pop:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-	pop.title:SetPoint("TOPLEFT", 12, -10)
-	pop.title:SetText("Scrap list")
-	pop.note = pop:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-	pop.note:SetPoint("TOPLEFT", pop.title, "BOTTOMLEFT", 0, -2)
-	pop.note:SetPoint("RIGHT", -28, 0)
-	pop.note:SetJustifyH("LEFT")
-	pop.note:SetWordWrap(false)
-	pop.close = CreateFrame("Button", nil, pop, "UIPanelCloseButton")
-	pop.close:SetPoint("TOPRIGHT", 2, 2)
-	pop.close:SetScript("OnClick", function() pop:Hide() end)
-	local scroll = CreateFrame("ScrollFrame", nil, pop, "UIPanelScrollFrameTemplate")
-	scroll:SetPoint("TOPLEFT", 8, -42)
-	scroll:SetPoint("BOTTOMRIGHT", -28, 10)
-	local child = CreateFrame("Frame", nil, scroll)
-	child:SetSize(250, 10)
-	scroll:SetScrollChild(child)
-	local rows = {}
-	local function scrapRow(i)
-		local r = rows[i]
-		if r then return r end
-		r = CreateFrame("Button", nil, child)
-		r:SetSize(250, 24)
-		r:SetPoint("TOPLEFT", 0, -(i - 1) * 24)
-		r:RegisterForClicks("LeftButtonUp")
-		r.icon = r:CreateTexture(nil, "ARTWORK")
-		r.icon:SetSize(18, 18)
-		r.icon:SetPoint("LEFT", 2, 0)
-		r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-		r.name = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		r.name:SetPoint("LEFT", r.icon, "RIGHT", 6, 0)
-		r.name:SetPoint("RIGHT", -2, 0)
-		r.name:SetJustifyH("LEFT")
-		r.name:SetWordWrap(false)
-		r.hl = r:CreateTexture(nil, "HIGHLIGHT")
-		r.hl:SetAllPoints()
-		r.hl:SetColorTexture(1, 1, 1, 0.08)
-		r:SetScript("OnClick", function(self)
-			if self.itemID and ns.Scrap and ns.Scrap.Drop then ns.Scrap.Drop(self.itemID) end
-		end)
-		r:SetScript("OnEnter", function(self)
-			if not self.link and not self.itemID then return end
-			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-			if self.link then GameTooltip:SetHyperlink(self.link)
-			elseif self.itemID then GameTooltip:SetHyperlink("item:" .. self.itemID) end
-			GameTooltip:AddLine("Click to take this off the scrap list.", 0.7, 0.7, 0.7, true)
-			GameTooltip:Show()
-		end)
-		r:SetScript("OnLeave", function() GameTooltip:Hide() end)
-		rows[i] = r
-		return r
-	end
-	local function fillScrap()
-		local list = (ns.Scrap and ns.Scrap.Items and ns.Scrap.Items()) or {}
-		local n = 0
-		for _, e in ipairs(list) do
-			if type(e) == "table" and e.itemID and not (ns.isSecret and ns.isSecret(e.itemID)) then
-				n = n + 1
-				local r = scrapRow(n)
-				r.itemID, r.link = e.itemID, e.link
-				r.icon:SetTexture(e.icon or 134400)
-				local count = (type(e.count) == "number" and e.count > 0) and (" x" .. e.count) or ""
-				r.name:SetText((type(e.link) == "string" and e.link or "item") .. count)
-				r:Show()
-			end
-		end
-		for i = n + 1, #rows do rows[i]:Hide() end
-		child:SetHeight(math.max(10, n * 24))
-		if n == 0 then
-			pop.note:SetText("Nothing on the scrap list.")
-		else
-			pop.note:SetText(n .. (n == 1 and " item" or " items") .. " you added. Click one to take it off.")
-		end
-		if scroll.UpdateScrollChildRect then scroll:UpdateScrollChildRect() end
-	end
-	function ns.ScrapPopupShown() return pop:IsShown() end
-	function ns.RefreshScrapPopup()
-		if pop:IsShown() then fillScrap() end
-	end
-	win.scrapBtn = win.AddButton("Scrap", 64, "Scrap list",
-		"Items you put on the scrap list. Drop an item on the bar at the top of your bags to add it. Click one here to take it off. Items are not added just because a vendor would buy them.",
-		function()
-			if pop:IsShown() then pop:Hide() return end
-			pop:ClearAllPoints()
-			pop:SetPoint("TOPLEFT", win, "TOPRIGHT", 8, 0)
-			if scroll.SetVerticalScroll then scroll:SetVerticalScroll(0) end
-			fillScrap()
-			pop:Show()
-		end)
-
 	win:SetScript("OnShow", function()
 		v.hoverBag = nil
 		v:Place()
@@ -3623,7 +3517,6 @@ local function buildBags()
 		if v.dirty and not InCombatLockdown() then v:Layout() else v:Repaint() end
 	end)
 	win:SetScript("OnHide", function()
-		pop:Hide()
 		-- Closing the bags means you've seen what's new, as in the game's own bags.
 		if C_NewItems and C_NewItems.ClearAll then pcall(C_NewItems.ClearAll) end
 		closeBlizzard()

@@ -174,7 +174,7 @@ GA.EquipBest = equipBest
 -- The window
 --
 --   [ Single target +1.2% ] [ AoE / M+ (wearing it) ]     set tabs
---   [ Plan ] [ Every slot ] [ Upgrade order ]              what to list
+--   [ Plan ] [ Every slot ] [ Upgrade order ] [ Where to get it ]
 --   +---------------------------------------------------+
 --   | +2.1%  3 pieces to swap in        [Equip all]     |  the verdict
 --   +---------------------------------------------------+
@@ -260,6 +260,7 @@ help:SetScript("OnEnter", function(self)
 		"It weighs what you wear and carry: stat weights from SimC (MythicSim, 12.1.7), the game's diminishing returns past 30%, tier bonuses, the 2-embellishment cap, sockets, and trinket and item effects. Tier, effects and weapon DPS are estimates.",
 		GA.DB().crests ~= false and "Pieces on an upgrade track are also weighed upgraded as far as the crests you hold allow (20 a rank). /varuz gear crests off stops this." or "Crest upgrades are off: /varuz gear crests on.",
 		"Equip all puts the set on and saves it as an equipment set (\"Varuz Single Target\" / \"Varuz AoE\"). Items either set uses are never marked Sell.",
+		"Where to get it reads this season's loot from the Adventure Guide for the key level and raid difficulty you pick, and ranks drops, dungeons and bosses by what they add.",
 		"Hover an item for its tooltip; shift-click links it in chat.",
 		"/varuz gear weight <stat> <n> tunes a weight; /varuz gear reset puts them back.",
 	}) do GameTooltip:AddLine(l, 1, 1, 1, true) end
@@ -325,8 +326,9 @@ local VIEWS = {
 	{ key = "sets", label = "Plan", tip = "What to change: swaps, crests to spend, gems and enchants." },
 	{ key = "slots", label = "Every slot", tip = "Everything you own for each slot, ranked, with why." },
 	{ key = "upgrades", label = "Upgrade order", tip = "Which piece to upgrade first: the gain from one more upgrade rank on each." },
+	{ key = "loot", label = "Where to get it", tip = "This season's loot for your spec, scored against your set: the best drops, and which dungeon (at which key) or raid boss to farm. Set the highest key and raid difficulty you can do." },
 }
-local VIEW_W = (W - 24 - 8) / 3
+local VIEW_W = (W - 24 - 12) / 4
 local viewBtns = {}
 for i, v in ipairs(VIEWS) do
 	local b = flatButton(win, VIEW_W, 20, v.label)
@@ -371,7 +373,7 @@ verdictSub:SetWordWrap(false)
 local equipB = CreateFrame("Button", nil, card, "UIPanelButtonTemplate")
 equipB:SetSize(156, 26)
 equipB:SetPoint("RIGHT", -10, 0)
-equipB:SetScript("OnClick", function() equipBest() end)
+equipB:SetScript("OnClick", function(self) if self.fn then self.fn() else equipBest() end end)
 equipB:SetMotionScriptsWhileDisabled(true)
 equipB:SetScript("OnEnter", function(self)
 	GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -387,15 +389,70 @@ local MAX_LIST = 440 -- taller than this scrolls
 local scroller = CreateFrame("ScrollFrame", nil, win)
 win.scroller = scroller
 scroller:SetPoint("TOPLEFT", 12, -TOP)
-scroller:SetPoint("BOTTOMRIGHT", -12, 18)
+scroller:SetPoint("BOTTOMRIGHT", -30, 18)
 local inner = CreateFrame("Frame", nil, scroller)
-inner:SetSize(W - 24, MAX_LIST)
+inner:SetSize(W - 42, MAX_LIST)
 scroller:SetScrollChild(inner)
 scroller:EnableMouseWheel(true)
+
+-- the scroll bar: arrows at each end, a bar you can drag between them
+local function scrollMax() return math.max(0, inner:GetHeight() - scroller:GetHeight()) end
+local bar = CreateFrame("Slider", nil, win, "BackdropTemplate")
+local function arrow(dir)
+	local b = CreateFrame("Button", nil, win, "BackdropTemplate")
+	b:SetSize(14, 14)
+	b:SetBackdrop({ bgFile = FLAT, edgeFile = FLAT, edgeSize = 1 })
+	b:SetBackdropColor(0.1, 0.1, 0.12, 0.9)
+	b:SetBackdropBorderColor(0.3, 0.3, 0.35, 0.8)
+	b.tex = b:CreateTexture(nil, "ARTWORK")
+	b.tex:SetPoint("CENTER")
+	b.tex:SetSize(14, 14)
+	b.tex:SetTexture(dir < 0 and "Interface\\Buttons\\Arrow-Up-Up" or "Interface\\Buttons\\Arrow-Down-Up")
+	if dir > 0 then b.tex:SetPoint("CENTER", 0, 3) else b.tex:SetPoint("CENTER", 0, -3) end
+	b:SetScript("OnClick", function() bar:SetValue(bar:GetValue() + dir * 40) end)
+	b:SetScript("OnEnter", function(self) self:SetBackdropBorderColor(GOLD[1], GOLD[2], GOLD[3], 0.9) end)
+	b:SetScript("OnLeave", function(self) self:SetBackdropBorderColor(0.3, 0.3, 0.35, 0.8) end)
+	return b
+end
+local upB, downB = arrow(-1), arrow(1)
+upB:SetPoint("TOPLEFT", scroller, "TOPRIGHT", 6, 0)
+downB:SetPoint("BOTTOMLEFT", scroller, "BOTTOMRIGHT", 6, 0)
+bar:SetPoint("TOP", upB, "BOTTOM", 0, -2)
+bar:SetPoint("BOTTOM", downB, "TOP", 0, 2)
+bar:SetWidth(14)
+bar:SetOrientation("VERTICAL")
+bar:SetBackdrop({ bgFile = FLAT, edgeFile = FLAT, edgeSize = 1 })
+bar:SetBackdropColor(0.06, 0.06, 0.07, 0.9)
+bar:SetBackdropBorderColor(0.25, 0.25, 0.3, 0.8)
+bar:SetThumbTexture(FLAT)
+local thumb = bar:GetThumbTexture()
+thumb:SetVertexColor(GOLD[1], GOLD[2], GOLD[3], 0.55)
+thumb:SetSize(10, 30)
+bar:SetValueStep(1)
+bar:SetMinMaxValues(0, 0)
+bar:SetValue(0)
+bar:SetScript("OnValueChanged", function(_, v)
+	local max = scrollMax()
+	v = math.min(max, math.max(0, v))
+	if math.abs(scroller:GetVerticalScroll() - v) > 0.5 then scroller:SetVerticalScroll(v) end
+	win.more:SetShown(v < max - 2)
+end)
+-- the list changed size or scrolled: size the thumb and range to it
+function win.UpdateBar()
+	local max = scrollMax()
+	local show = max > 2
+	bar:SetShown(show) upB:SetShown(show) downB:SetShown(show)
+	if not show then return end
+	local h = bar:GetHeight() or 100
+	thumb:SetHeight(math.max(20, h * scroller:GetHeight() / math.max(1, inner:GetHeight())))
+	bar:SetMinMaxValues(0, max)
+	bar:SetValue(scroller:GetVerticalScroll())
+end
 scroller:SetScript("OnMouseWheel", function(self, delta)
-	local max = math.max(0, inner:GetHeight() - self:GetHeight())
+	local max = scrollMax()
 	self:SetVerticalScroll(math.min(max, math.max(0, self:GetVerticalScroll() - delta * 40)))
 	win.more:SetShown(self:GetVerticalScroll() < max - 2)
+	win.UpdateBar()
 end)
 -- "more below" hint
 win.more = win:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -412,6 +469,7 @@ end)
 --   { header = "text", right = "text" }
 --   { link, icon, title, sub, gain = pct or text, act = { label, fn, tip }, tip, dim }
 --   { text = "..." }   a wrapped note
+--   { chips = { {text, value, tip} ... }, label, sel, set = fn(value) }   a row of choices
 --   { gap = n }
 ---------------------------------------------------------------------------
 local rows = {}
@@ -457,7 +515,9 @@ local function newRow()
 	b.act:SetScript("OnEnter", function(self)
 		if not self.tip then return end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		GameTooltip:SetText(self.tip, 1, 1, 1, true)
+		-- (AddLine: SetText's color arguments changed and threw here)
+		GameTooltip:ClearLines()
+		GameTooltip:AddLine(self.tip, 1, 1, 1, true)
 		GameTooltip:Show()
 	end)
 	b.act:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -477,6 +537,40 @@ local function paintRow(b, e, y)
 	b.title:SetFontObject("GameFontHighlight")
 	b.title:SetWordWrap(false)
 	b:EnableMouse(e.link ~= nil or e.tip ~= nil)
+	for _, c in ipairs(b.chipBtns or {}) do c:Hide() end
+	if e.chips then
+		b.title:SetFontObject("GameFontNormalSmall")
+		b.title:SetPoint("LEFT", 4, 0)
+		b.title:SetText(e.label or "")
+		b.chipBtns = b.chipBtns or {}
+		local x = 74
+		for i, o in ipairs(e.chips) do
+			local c = b.chipBtns[i]
+			if not c then
+				c = flatButton(b, 40, 20, "")
+				c:SetScript("OnClick", function(self) if self.set then self.set(self.value) end end)
+				c:SetScript("OnEnter", function(self)
+					if not self.on then self:SetBackdropColor(0.18, 0.18, 0.2, 0.9) end
+					if not self.tip then return end
+					GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+					GameTooltip:SetText(self.label:GetText() or "")
+					GameTooltip:AddLine(self.tip, 1, 1, 1, true)
+					GameTooltip:Show()
+				end)
+				b.chipBtns[i] = c
+			end
+			c.label:SetText(o.text)
+			c:SetWidth(math.max(34, math.ceil(c.label:GetStringWidth()) + 14))
+			c:ClearAllPoints()
+			c:SetPoint("LEFT", b, "LEFT", x, 0)
+			x = x + c:GetWidth() + 3
+			c.value, c.tip, c.set = o.value, o.tip, e.set
+			c:Paint(o.value == e.sel)
+			c:Show()
+		end
+		b:SetHeight(24)
+		return 24
+	end
 	if e.header then
 		b.title:SetFontObject("GameFontNormal")
 		b.title:SetPoint("BOTTOMLEFT", 2, 6)
@@ -518,14 +612,14 @@ local function paintRow(b, e, y)
 		b.gain:Show()
 		right = right - 58
 	end
-	local left = 4
+	local left = 4 + (e.indent or 0)
 	if e.icon then
 		b.icon:SetTexture(e.icon)
-		b.icon:SetPoint("TOPLEFT", 4, -4)
+		b.icon:SetPoint("TOPLEFT", left, -4)
 		b.icon:SetDesaturated(e.dim and true or false)
 		b.icon:SetAlpha(e.dim and 0.6 or 1)
 		b.icon:Show()
-		left = 40
+		left = left + 36
 	end
 	b.title:SetPoint("TOPLEFT", left, -5)
 	b.title:SetPoint("RIGHT", right, 0)
@@ -558,7 +652,8 @@ local function showRows(list)
 			y = y + paintRow(b, e, y)
 		end
 	end
-	for i = 1, #rows do if not list[i] or list[i].gap then rows[i]:Hide() end end
+	-- (pairs: spacers leave holes in rows, and #rows can stop at one)
+	for i, b in pairs(rows) do if not list[i] or list[i].gap then b:Hide() end end
 	inner:SetHeight(math.max(1, y))
 	local h = math.min(y, MAX_LIST)
 	win.wantH = TOP + math.max(h, 40) + 18
@@ -570,6 +665,7 @@ local function showRows(list)
 	-- hand the list to the scroll frame again so it clips to the new size
 	if inner.lastH ~= y then inner.lastH = y scroller:SetScrollChild(inner) end
 	if scroller.UpdateScrollChildRect then scroller:UpdateScrollChildRect() end
+	win.UpdateBar()
 	-- Rows made this frame measure their text before it's drawn, and the first
 	-- open after a reload came out half drawn. Lay it out once more next frame.
 	if made then C_Timer.After(0, function() if win:IsShown() then win:Refresh() end end) end
@@ -769,6 +865,271 @@ local function upgradeRows(r, mode, p, out)
 	end
 end
 
+---------------------------------------------------------------------------
+-- Where to get it: the season's loot, scored (GearAdvisor/Loot.lua)
+---------------------------------------------------------------------------
+local function lootIcon(link)
+	return link and select(5, C_Item.GetItemInfoInstant(link)) or 134400
+end
+local function sourceIcon(src)
+	if src.enc and EJ_GetCreatureInfo then
+		local icon = select(5, EJ_GetCreatureInfo(1, src.enc))
+		if icon then return icon end
+	end
+	local img = EJ_GetInstanceInfo and select(6, EJ_GetInstanceInfo(src.job.ej))
+	return img or 134400
+end
+local function srcName(src)
+	return src.boss and (src.boss .. GREY .. "  " .. src.job.name .. "|r") or src.job.name
+end
+-- the best dungeon and raid boss to farm, for the verdict
+local function lootBest(mode)
+	local L = GA.Loot
+	local bestD, bestR
+	for _, src in ipairs(L.sources) do
+		local a = src.avg[mode] or 0
+		if src.job.kind == "dungeon" then
+			if a > 0 and (not bestD or a > bestD.avg[mode]) then bestD = src end
+		elseif a > 0 and (not bestR or a > bestR.avg[mode]) then bestR = src end
+	end
+	return bestD, bestR
+end
+local function keyAdvice(key)
+	local L = GA.Loot
+	if key < 0 then return nil end
+	if key == 0 then
+		return "Mythic 0: no key, no Great Vault slot from these runs. Keys of +2 and up give better loot and fill the vault."
+	end
+	local rw = L.KEY_REWARD[key]
+	local t = ("Each %s key you finish ends with %s loot (ilvl %d); a week of them fills Great Vault slots with %s (ilvl %d).")
+		:format("+" .. key, rw.drop, rw.dropIlvl, rw.vault, rw.vaultIlvl)
+	-- the next step up, if there is one
+	for _, k in ipairs(L.KEYS) do
+		if k > key then
+			local nx = L.KEY_REWARD[k]
+			return t .. GREY .. (" Next step: +%d gives %d / vault %d.|r"):format(k, nx.dropIlvl, nx.vaultIlvl)
+		end
+	end
+	return t .. GREY .. " That's the most a key gives; higher keys only add score.|r"
+end
+
+-- the Guide lists dungeon loot at Mythic 0 whatever your key: say so
+local function guideNote(job)
+	if job.kind ~= "dungeon" or (job.key or 0) < 2 then return "" end
+	return ("\nIts dungeon loot shows Mythic 0 item levels; the gains GearAdvisor writes on each item there are for a %s drop."):format(GA.Loot.Level(job))
+end
+
+local function lootRows(r, mode, p, out)
+	local L = GA.Loot
+	local s = L.Settings()
+	L.Request()
+	-- 1. what you can run
+	local keyOpts = { { text = "None", value = -1, tip = "Leave Mythic+ out." } }
+	for _, k in ipairs(L.KEYS) do
+		local rw = L.KEY_REWARD[k]
+		keyOpts[#keyOpts + 1] = { text = k == 0 and "M0" or ("+" .. k), value = k,
+			tip = k == 0 and "Mythic 0 dungeons (no key)."
+				or ("The highest key you can finish.\nEnd of run: %s (ilvl %d)\nGreat Vault: %s (ilvl %d)"):format(rw.drop, rw.dropIlvl, rw.vault, rw.vaultIlvl) }
+	end
+	out[#out + 1] = { chips = keyOpts, label = "Mythic+", sel = s.key, set = function(v) L.Set("key", v) end }
+	local raidOpts = { { text = "None", value = 0, tip = "Leave the raid out." } }
+	for _, d in ipairs(L.RAID_DIFFS) do
+		raidOpts[#raidOpts + 1] = { text = L.DIFF_NAME[d], value = d,
+			tip = ("The hardest raid difficulty you can clear.\nDrops on the %s track."):format(L.DIFF_TRACK[d]) }
+	end
+	out[#out + 1] = { chips = raidOpts, label = "Raid", sel = s.raid, set = function(v) L.Set("raid", v) end }
+	out[#out + 1] = { chips = {
+		{ text = "As they drop", value = false, tip = "Score each drop at the item level it drops at." },
+		{ text = "Fully upgraded", value = true, tip = "Score each drop as if upgraded to the top of its track with crests: better for choosing what to chase long term." },
+	}, label = "Score", sel = s.upgraded and true or false, set = function(v) L.Set("upgraded", v) end }
+	out[#out + 1] = { chips = {
+		{ text = "Best drops", value = "picks", tip = "The single drops that would help most, best first." },
+		{ text = "By source", value = "source", tip = "Each dungeon and raid boss, ranked by what one of its drops is worth to you on average." },
+		{ text = "Every boss", value = "boss", tip = "Every dungeon and raid, boss by boss, with the upgrades each boss drops." },
+	}, label = "Show", sel = s.show, set = function(v) L.Set("show", v) end }
+	local adv = keyAdvice(s.key or -1)
+	if adv then out[#out + 1] = { text = GREY .. adv .. "|r" } end
+	if s.key < 0 and s.raid == 0 then
+		out[#out + 1] = { text = YELLOW .. "Pick a key level or a raid difficulty above.|r" }
+		return
+	end
+	-- 2. not ready yet
+	if L.state == "wait" then
+		out[#out + 1] = { text = YELLOW .. (InCombatLockdown() and "Waiting for combat to end to read the Adventure Guide."
+			or "Close the Adventure Guide so GearAdvisor can read its loot.") .. "|r" }
+	elseif L.state == "reading" or L.state == "scoring" then
+		out[#out + 1] = { text = YELLOW .. (L.state == "reading" and "Reading this season's loot from the Adventure Guide..." or "Scoring the loot against your sets...") .. "|r" }
+	end
+	if #L.items == 0 then
+		if L.state == "ready" then out[#out + 1] = { text = GREY .. "No loot for your spec found at these levels.|r" } end
+		return
+	end
+	local minPct = GA.MinGain(p) / p.baseDps * 100
+	local function gainOf(e) return e.gain[mode] and e.gain[mode].pct end
+	if s.show == "boss" then
+		-- 3c. every instance, boss by boss, with that boss's upgrades
+		local byJob = {}
+		for _, e in ipairs(L.items) do
+			if gainOf(e) then
+				local j = byJob[e.job] or {}
+				byJob[e.job] = j
+				local k = e.enc or 0
+				j[k] = j[k] or {}
+				table.insert(j[k], e)
+			end
+		end
+		local jobsSeen, jobList = {}, {}
+		for _, e in ipairs(L.items) do
+			if not jobsSeen[e.job] then jobsSeen[e.job] = true jobList[#jobList + 1] = e.job end
+		end
+		for _, job in ipairs(jobList) do
+			local j = byJob[job] or {}
+			local ups = 0
+			for _, list in pairs(j) do for _, e in ipairs(list) do if gainOf(e) > minPct then ups = ups + 1 end end end
+			out[#out + 1] = { gap = 4 }
+			out[#out + 1] = { header = job.name .. "  " .. GREY .. "(" .. L.Level(job) .. ")|r",
+				right = ups > 0 and (GREEN .. ups .. " upgrade" .. (ups == 1 and "" or "s") .. "|r") or (GREY .. "no upgrades|r") }
+			-- bosses in the Guide's order, then anything not tied to one. A Mythic+
+			-- dungeon's loot all comes from the chest at the end: one row for it.
+			local order = {}
+			if job.kind == "dungeon" then
+				local all = {}
+				for _, list in pairs(j) do for _, e in ipairs(list) do all[#all + 1] = e end end
+				j = { [0] = all }
+				order[1] = { enc = 0, name = "End-of-run chest" }
+			end
+			for _, b in ipairs(job.kind == "dungeon" and {} or job.bosses or {}) do order[#order + 1] = { enc = b.enc, name = b.name or L.BossName(b.enc) or "Boss" } end
+			local known = {}
+			for _, b in ipairs(order) do known[b.enc] = true end
+			for k in pairs(j) do
+				if not known[k] then
+					local name = k ~= 0 and (L.BossName(k) or (j[k][1] and j[k][1].boss)) or nil
+					order[#order + 1] = { enc = k, name = name or (k == 0 and "Anywhere in the raid" or "Boss") }
+				end
+			end
+			for _, b in ipairs(order) do
+				local list = j[b.enc] or {}
+				table.sort(list, function(x, y) return gainOf(x) > gainOf(y) end)
+				local good = {}
+				for _, e in ipairs(list) do if gainOf(e) > minPct then good[#good + 1] = e end end
+				local src = { job = job, enc = b.enc ~= 0 and b.enc or nil }
+				out[#out + 1] = {
+					icon = sourceIcon(src), title = (#good > 0 and "|cffffffff" or DIM) .. b.name .. "|r",
+					sub = #good > 0 and (GREEN .. #good .. " upgrade" .. (#good == 1 and "" or "s") .. "|r" .. GREY .. (" of %d drops|r"):format(#list))
+						or (GREY .. (#list > 0 and ("%d drops, none an upgrade"):format(#list) or "nothing for your spec") .. "|r"),
+					gain = #good > 0 and gainOf(good[1]) or nil, dim = #good == 0,
+					tip = job.kind == "dungeon" and "Each key you finish gives loot from the dungeon's whole table, whichever bosses you kill. The gain on the right is its best drop."
+						or "The gain on the right is this boss's best drop.", tipTitle = b.name,
+					act = { label = "Guide", tip = "Open " .. (job.kind == "dungeon" and job.name or b.name) .. " in the Adventure Guide." .. guideNote(job), fn = function() L.OpenGuide(job, src.enc) end },
+				}
+				for _, e in ipairs(good) do
+					local gm = e.gain[mode]
+					local slotName = GA.SLOT_NAME[gm.slot] or "?"
+					out[#out + 1] = {
+						link = e.link, icon = lootIcon(e.link), title = e.link, gain = gm.pct, indent = 22,
+						sub = slotName .. "  " .. GREY .. "·|r  " .. GREY .. trackText(e.it) .. "|r"
+							.. (e.token and ("  " .. YELLOW .. "tier token|r") or "")
+							.. (gm.same and ("  " .. YELLOW .. "replaces yours (ilvl " .. (gm.same.ilvl or "?") .. ")|r") or ""),
+					}
+				end
+			end
+		end
+	elseif s.show == "source" then
+		-- 3b. each dungeon and boss
+		local groups = { { kind = "dungeon", title = "Mythic+ dungeons" }, { kind = "raid", title = "Raid bosses" } }
+		for _, g in ipairs(groups) do
+			local list = {}
+			for _, src in ipairs(L.sources) do if src.job.kind == g.kind then list[#list + 1] = src end end
+			table.sort(list, function(a, b) return (a.avg[mode] or 0) > (b.avg[mode] or 0) end)
+			if #list > 0 then
+				out[#out + 1] = { gap = 4 }
+				out[#out + 1] = { header = g.title .. "  " .. GREY .. "(" .. L.Level(list[1].job) .. ")|r", right = GREY .. "avg a drop|r" }
+				for i, src in ipairs(list) do
+					local up = src.up[mode] or 0
+					local best = src.best[mode]
+					local bg = best and best.gain[mode].pct or 0
+					local sub = (up > 0 and (GREEN .. ("%d of %d drops are upgrades|r"):format(up, src.n)) or (GREY .. ("none of %d drops are upgrades|r"):format(src.n)))
+					if best and bg > minPct then sub = sub .. GREY .. "  ·  best:|r " .. best.link .. " " .. GREEN .. ("%+.1f%%|r"):format(bg) end
+					out[#out + 1] = {
+						icon = sourceIcon(src), title = srcName(src), sub = sub, gain = src.avg[mode] or 0, dim = up == 0,
+						tip = "The average is over every drop for your spec here (a drop that's no better counts as 0).",
+						tipTitle = src.boss or src.job.name,
+						act = { label = "Guide", tip = "Open it in the Adventure Guide." .. guideNote(src.job), fn = function() L.OpenGuide(src.job, src.enc) end },
+					}
+				end
+			end
+		end
+	else
+		-- 3a. the best single drops
+		local list = {}
+		for _, e in ipairs(L.items) do if gainOf(e) then list[#list + 1] = e end end
+		table.sort(list, function(a, b) return gainOf(a) > gainOf(b) end)
+		local ups = 0
+		for _, e in ipairs(list) do if gainOf(e) > minPct then ups = ups + 1 end end
+		out[#out + 1] = { gap = 4 }
+		out[#out + 1] = { header = ("Best drops  " .. GREY .. "(%d upgrade%s)|r"):format(ups, ups == 1 and "" or "s"), right = GREY .. "gain|r" }
+		if ups == 0 then
+			out[#out + 1] = { text = GREEN .. "Nothing here beats your " .. GA.MODE_NAME[mode] .. " set at these levels.|r " .. GREY .. "Closest:|r" }
+		end
+		for i, e in ipairs(list) do
+			if i > (ups == 0 and 5 or math.min(25, math.max(ups, 8))) then break end
+			local gm = e.gain[mode]
+			local it = e.it
+			local slotName = GA.SLOT_NAME[gm.slot] or "?"
+			local where = L.Where(e) .. "  " .. GREY .. "·|r  " .. L.Level(e.job)
+			local sub = slotName .. "  " .. GREY .. "·|r  " .. where .. "\n" .. GREY .. trackText(it) .. "|r"
+			if e.token then sub = sub .. "  " .. YELLOW .. "tier token: your " .. slotName:lower() .. " tier piece|r" end
+			if gm.same then sub = sub .. "  " .. YELLOW .. "replaces yours (ilvl " .. (gm.same.ilvl or "?") .. ")|r" end
+			if s.upgraded and it.upCur and it.upMax and it.upCur < it.upMax then sub = sub .. "  " .. GREY .. "(scored at " .. it.upMax .. "/" .. it.upMax .. ")|r" end
+			local ok, why = pcall(GA.Explain, s.upgraded and GA.MaxedCopy(it) or it, gm.slot, mode)
+			out[#out + 1] = {
+				link = e.link, icon = lootIcon(e.link), title = e.link, gain = gm.pct, sub = sub, dim = gm.pct <= minPct,
+				tip = ok and why and why ~= "" and ("Why: " .. why) or nil,
+				act = { label = "Guide", tip = "Open " .. L.Where(e) .. " in the Adventure Guide." .. guideNote(e.job), fn = function() L.OpenGuide(e.job, e.enc) end },
+			}
+		end
+	end
+	out[#out + 1] = { gap = 4 }
+	out[#out + 1] = { text = GREY .. "Gains are for one drop against your " .. GA.MODE_NAME[mode] .. " set. A dungeon's end-of-run loot comes from its whole table; raid loot is per boss. Tier tokens are scored as your tier piece, set bonus included.|r" }
+end
+
+-- the verdict for Where to get it
+local function lootVerdict(mode, p)
+	local L = GA.Loot
+	local s = L.Settings()
+	local bestD, bestR = lootBest(mode)
+	equipB.fn = nil
+	equipB:Show()
+	if #L.items == 0 or not (bestD or bestR) then
+		if L.state ~= "ready" then
+			verdict:SetText("Reading the Adventure Guide...")
+			verdictSub:SetText(GREY .. "this season's loot for your spec|r")
+		else
+			verdict:SetText(GREEN .. "Nothing here beats your gear|r")
+			verdictSub:SetText(GREY .. "at these levels; try a higher key or difficulty|r")
+		end
+		cardAccent:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.9)
+		equipB:SetText("Open Adventure Guide")
+		equipB.tip = "The Adventure Guide's loot lists."
+		equipB.fn = function() if not EncounterJournal then pcall(C_AddOns.LoadAddOn, "Blizzard_EncounterJournal") end if ToggleEncounterJournal then ToggleEncounterJournal() end end
+		equipB:Enable()
+		return
+	end
+	local main, other = bestD, bestR
+	if bestR and (not bestD or bestR.avg[mode] > bestD.avg[mode]) then main, other = bestR, bestD end
+	local function name(src) return src.boss and (src.boss .. " (" .. L.Level(src.job) .. ")") or (src.job.name .. " " .. L.Level(src.job)) end
+	verdict:SetText(("%sFarm|r %s"):format(GREEN, name(main)))
+	local sub = { ("%s%+.1f%%|r a drop, %d upgrade%s"):format(GREEN, main.avg[mode], main.up[mode] or 0, (main.up[mode] or 0) == 1 and "" or "s") }
+	if other then sub[#sub + 1] = ("then %s %s%+.1f%%|r"):format(name(other), GREEN, other.avg[mode]) end
+	if L.state ~= "ready" then sub[#sub + 1] = YELLOW .. "updating...|r" end
+	verdictSub:SetText(GREY .. table.concat(sub, "  |  ") .. "|r")
+	cardAccent:SetColorTexture(0.4, 1, 0.4, 0.9)
+	equipB:SetText("Open in Guide")
+	equipB.tip = "Open " .. (main.boss or main.job.name) .. " in the Adventure Guide." .. guideNote(main.job)
+	equipB.fn = function() L.OpenGuide(main.job, main.enc) end
+	equipB:Enable()
+end
+
 function win:Refresh()
 	local p = GA.Profile()
 	for m, t in pairs(tabs) do t.on = m == GA.ViewMode() t:Paint() end
@@ -800,6 +1161,14 @@ function win:Refresh()
 			tabs[m]:Paint(gain > 0.05 and ("  " .. GREEN .. "%+.1f%%|r"):format(gain) or ("  " .. GREY .. "(wearing it)|r"))
 		end
 	end
+	if view == "loot" then
+		lootVerdict(mode, p)
+		local out = {}
+		lootRows(r, mode, p, out)
+		showRows(out)
+		return
+	end
+	equipB.fn = nil
 	-- the verdict
 	local swapGain = 0
 	for _, s in ipairs(r.swaps) do swapGain = swapGain + s.gain end
@@ -850,6 +1219,7 @@ function win:Show_() win:Refresh() end
 
 
 GA.OnSolved = function() if win:IsShown() then win:Refresh() end end
+GA.OnLootReady = function() if win:IsShown() and GA.DB().view == "loot" then win:Refresh() end end
 
 -- a set saved or changed in the equipment manager: the button may change
 local setWatch = CreateFrame("Frame")

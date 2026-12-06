@@ -311,11 +311,13 @@ function X:RouteAchievement(id)
             ns.cdb.include[t.id] = true
             ns.cdb.skip[t.id] = nil
         end
-        ns.db.opts.scope = best
+        -- only this achievement's steps (Re-plan brings the full route back)
+        if not ns.cdb.solo then ns.cdb.soloScope = ns.db.opts.scope end
+        ns.cdb.solo = id
         ns.pinned = nil
         ns:InvalidateState()
         ns:Dirty("routeach")
-        ns:Print(string.format("Routing %d step%s for |cffffd24d%s|r in %s.", #list, #list == 1 and "" or "s", name, ns.StopByKey[best].name))
+        ns:Print(string.format("Routing only |cffffd24d%s|r: %d step%s. Click Re-plan for your full route again.", name, #list, #list == 1 and "" or "s"))
         ns.UI:SelectTab("route")
     else
         ns.cdb.focus[id] = true

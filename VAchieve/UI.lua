@@ -804,10 +804,10 @@ function UI:CreateRouteTab()
     hl:SetPoint("LEFT", 2, 0)
     hl:SetText("UP NEXT")
     self.nextLabel = hl
-    local replan = Button(hdr, "Re-plan", 62, 18, function() ns:InvalidateState(); ns:RequestSolve() end, "ghost")
+    local replan = Button(hdr, "Re-plan", 62, 18, function() ns:ClearSolo(); ns:InvalidateState(); ns:RequestSolve() end, "ghost")
     replan:SetPoint("RIGHT", 0, 0)
     replan.label:SetFont(ns.FONT_NARROW, 11, "")
-    Tooltip(replan, "Re-optimize now", "The route re-plans itself whenever you move ~120 yd, finish/skip a step, or every 30s.")
+    Tooltip(replan, "Re-optimize now", "The route re-plans itself whenever you move ~120 yd, finish/skip a step, or every 30s. While the route holds one achievement only (Alt-click in the achievement window), this brings your full route back.")
     local planned = Font(hdr, 10, C.faint, nil, ns.FONT_NARROW)
     planned:SetPoint("RIGHT", replan, "LEFT", -4, 0)
     -- Completionist: quests in your log and world quests that are up join the route
@@ -1570,7 +1570,12 @@ function UI:DoRefresh()
         end
     end
     local sc = stop and stop.color or C.accent
-    self.stripStop:SetText(stop and ("|cff" .. hex(sc) .. stop.name .. "|r") or "|cff40c8f0All zones|r")
+    local soloName = ns.cdb.solo and select(2, GetAchievementInfo(ns.cdb.solo))
+    if soloName then
+        self.stripStop:SetText("|cffffd24dOnly: " .. soloName .. "|r")
+    else
+        self.stripStop:SetText(stop and ("|cff" .. hex(sc) .. stop.name .. "|r") or "|cff40c8f0All zones|r")
+    end
     self.stripBar:SetProgress(total > 0 and done / total or 0, {sc[1], sc[2], sc[3], 1})
     color(self.topAccent, {sc[1], sc[2], sc[3], 0.9})
     local subText = string.format("%d/%d steps", done, total)

@@ -51,6 +51,7 @@ Waypoint.lua
 # GearAdvisor (retail; Beast Mastery Hunter first)
 GearAdvisor\Profiles.lua
 GearAdvisor\Core.lua
+GearAdvisor\Loot.lua
 GearAdvisor\Window.lua
 GearAdvisor\Hooks.lua
 BagLearn.lua
