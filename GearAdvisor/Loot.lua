@@ -343,6 +343,23 @@ local function jobTrack(list)
 	return mid, trackOf[mid]
 end
 
+-- A tier token: not equippable, with a "Classes:" line (or the Curio).
+-- (A token boss also drops other things that can't be worn: housing decor,
+-- mounts, recipes. Those aren't tokens.)
+local CLASSES = (ITEM_CLASSES_ALLOWED or "Classes: %s"):gsub("%%s", ""):gsub("%s+$", "")
+local function isTierToken(e)
+	local _, _, _, loc = C_Item.GetItemInfoInstant(e.itemID)
+	if loc and loc ~= "" and loc ~= "INVTYPE_NON_EQUIP_IGNORE" then return false end
+	local name = C_Item.GetItemInfo(e.link)
+	if TOKEN_ENC[e.enc] == 0 and type(name) == "string" and name:find("Curio") then return true end
+	local data = C_TooltipInfo and C_TooltipInfo.GetHyperlink and safe(C_TooltipInfo.GetHyperlink, e.link)
+	for _, line in ipairs(type(data) == "table" and data.lines or {}) do
+		local t = plain(line.leftText)
+		if type(t) == "string" and t:find(CLASSES, 1, true) == 1 then return true end
+	end
+	return false
+end
+
 local function tokenCopy(base, ilvl, like, link)
 	local d = ilvl - (base.ilvl or ilvl)
 	local up = GA.GrownCopy(base, 1.012 ^ d)
@@ -408,10 +425,7 @@ local function scoreAll()
 		-- read every equippable drop first, so tokens can borrow a track
 		for _, e in ipairs(list) do
 			e.it = GA.ReadItem(e.link)
-			if not e.it then
-				local loc = select(4, C_Item.GetItemInfoInstant(e.itemID))
-				if (loc == nil or loc == "" or loc == "INVTYPE_NON_EQUIP_IGNORE") and e.enc and TOKEN_ENC[e.enc] then e.token = TOKEN_ENC[e.enc] end
-			end
+			if not e.it and e.enc and TOKEN_ENC[e.enc] and isTierToken(e) then e.token = TOKEN_ENC[e.enc] end
 		end
 		local midIlvl, like = jobTrack(list)
 		local bySource = {}
