@@ -1,12 +1,13 @@
 -- Varuz_Forever GearAdvisor: where to get gear.
 --
--- Reads this season's loot from the Adventure Guide (every Mythic+ dungeon
--- at the key level you can run, the raid at the difficulty you can run, for
--- your class and spec), scores each drop against your two best sets, and
--- ranks what to farm: the best single drops, and each dungeon and raid boss
--- by what a drop is worth to you on average.
+-- This season's loot (every Mythic+ dungeon at the key level you can run, the
+-- raid at the difficulty you can run, for your class and spec) comes from the
+-- item lists in LootData.lua. Each drop is scored against your two best sets,
+-- and what to farm is ranked: the best single drops, and each dungeon and raid
+-- boss by what a drop is worth to you on average.
 --
---   * Item levels come from the Guide's own links, so they match the game.
+--   * Item levels come from one real Guide link per instance (per raid boss)
+--     at your setting, read once and kept per game build (see readTemplate).
 --   * Tier tokens are scored as your class's tier piece for that slot (the
 --     Curio as its best slot), with the set bonus.
 --   * "Fully upgraded" scores every drop at the top of its upgrade track.
@@ -141,9 +142,33 @@ local function restoreEJ(s)
 	if CE and CE.SetPreviewMythicPlusLevel and s.preview then pcall(CE.SetPreviewMythicPlusLevel, s.preview) end
 end
 
--- one instance at one difficulty: its loot for your spec, or nil + "retry"
--- when the game hasn't sent some items yet
-local function readJob(job)
+---------------------------------------------------------------------------
+-- Which items drop where comes from GA.LootData (LootData.lua). What the
+-- Guide still gives is a "template": one real link per instance (per raid
+-- boss) at your key level / difficulty, whose item level, track and bonuses
+-- every other drop there shares. Each item's link is that template with its
+-- own item ID. Templates are kept in your saved variables per game build and
+-- per spec, so the Guide is read once per key level / difficulty, not each time.
+---------------------------------------------------------------------------
+local function tplStore()
+	local db = GA.DB()
+	local build = select(2, GetBuildInfo())
+	if not db.lootTpl or db.lootTpl.build ~= build then db.lootTpl = { build = build, t = {} } end
+	return db.lootTpl.t
+end
+local function tplKey(job)
+	local _, specID = playerFilter()
+	return ("%s:%d:%s:%s:%s"):format(job.kind, job.ej, tostring(job.diff), tostring(job.key), tostring(specID))
+end
+-- "item:123:...": the item string of a link
+local function itemString(link)
+	return type(link) == "string" and link:match("item:[%-%d:]+") or nil
+end
+local function normName(s) return type(s) == "string" and s:lower():gsub("[^%a]", "") or "" end
+
+-- Read one instance's templates from the Guide (the caller keeps and puts back
+-- the Guide's own settings). nil when an item hasn't loaded yet: try again.
+local function readTemplate(job)
 	local CE = C_EncounterJournal
 	-- the key level first: the Guide builds a dungeon's links from it
 	if job.kind == "dungeon" and CE.SetPreviewMythicPlusLevel then CE.SetPreviewMythicPlusLevel(job.key or 0) end
@@ -160,41 +185,116 @@ local function readJob(job)
 				if seen and EJ_IsValidInstanceDifficulty(d) then diff = d ok = true break end
 			end
 		end
-		if not ok then return {}, nil, nil end
+		if not ok then return { none = true } end
 	end
 	EJ_SetDifficulty(diff)
 	if job.kind == "dungeon" and CE.SetPreviewMythicPlusLevel then CE.SetPreviewMythicPlusLevel(job.key or 0) end
-	if EJ_SelectEncounter then pcall(EJ_SelectEncounter, 0) end
 	local classID, specID = playerFilter()
 	EJ_SetLootFilter(classID or 0, specID or 0)
 	if CE.ResetSlotFilter then CE.ResetSlotFilter() end
-	if EJ_SelectEncounter then pcall(EJ_SelectEncounter, 0) end
-	-- its bosses, in the Guide's order, while it's selected
-	job.bosses = {}
+	-- the first loaded piece of armor in the loot shown (else anything equippable)
+	local function firstLink()
+		local pick, missing
+		for i = 1, EJ_GetNumLoot() or 0 do
+			local info = CE.GetLootInfoByIndex(i)
+			if type(info) == "table" and info.itemID then
+				local s = itemString(plain(info.link))
+				local _, _, _, loc, _, cls, sub = C_Item.GetItemInfoInstant(info.itemID)
+				if not s then
+					missing = true
+					if C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(info.itemID) end
+				elseif loc and loc ~= "" and loc ~= "INVTYPE_NON_EQUIP_IGNORE" then
+					if cls == 4 and (sub or 0) > 0 then return s end
+					pick = pick or s
+				end
+			end
+		end
+		return pick, missing
+	end
+	local tpl = { diff = diff, bosses = {} }
+	-- its bosses, in the Guide's order
 	for i = 1, 20 do
 		local name, _, encID = EJ_GetEncounterInfoByIndex(i)
 		if not encID then break end
-		job.bosses[#job.bosses + 1] = { enc = encID, name = plain(name) }
+		tpl.bosses[#tpl.bosses + 1] = { enc = encID, name = plain(name) }
 	end
+	if job.kind == "dungeon" then
+		if EJ_SelectEncounter then pcall(EJ_SelectEncounter, 0) end
+		local s = firstLink()
+		if not s then return nil end
+		tpl.s = s
+	else
+		for _, b in ipairs(tpl.bosses) do
+			if EJ_SelectEncounter then pcall(EJ_SelectEncounter, b.enc) end
+			local s, missing = firstLink()
+			if not s and missing then return nil end
+			b.s = s
+		end
+		if EJ_SelectEncounter then pcall(EJ_SelectEncounter, 0) end
+	end
+	return tpl
+end
+
+-- one instance at one setting: its loot for your spec from GA.LootData, or
+-- nil + "retry" when the game hasn't sent some items yet (or the template
+-- still has to be read: `needGuide`)
+local function readJob(job, allowGuide)
+	local store = tplStore()
+	local key = tplKey(job)
+	local tpl = store[key]
+	if not tpl then
+		if not allowGuide then return nil, true, nil, true end
+		tpl = readTemplate(job)
+		if not tpl then return {}, true, nil end
+		store[key] = tpl
+	end
+	if tpl.none then return {}, nil, nil end
+	local data = GA.LootData and GA.LootData[job.ej]
+	if not data then return {}, nil, tpl.diff end
+	local classID, specID = playerFilter()
+	local p = GA.Profile()
+	local armor = p and p.armor
 	local out, missing = {}, false
-	for i = 1, EJ_GetNumLoot() or 0 do
-		local info = CE.GetLootInfoByIndex(i)
-		if type(info) == "table" and info.itemID then
-			local link = plain(info.link)
-			if type(link) ~= "string" then
-				missing = true
-				if C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(info.itemID) end
-			else
-				local name = C_Item.GetItemInfo(link)
-				if not name then
-					missing = true
-					if C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(info.itemID) end
+	local function add(id, s, enc, token)
+		local istr = s:gsub("^item:%d+", "item:" .. id)
+		-- not for your spec (the Guide's loot filter did this before)
+		if not token and C_Item.DoesItemContainSpec and specID then
+			local ok, yes = pcall(C_Item.DoesItemContainSpec, id, classID, specID)
+			if ok and yes == false then return end
+		end
+		local _, link = C_Item.GetItemInfo(istr)
+		if type(link) ~= "string" then
+			missing = true
+			if C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+			return
+		end
+		out[#out + 1] = { link = link, itemID = id, enc = enc, token = token }
+	end
+	job.bosses = {}
+	if data.items then
+		for _, b in ipairs(tpl.bosses or {}) do job.bosses[#job.bosses + 1] = { enc = b.enc, name = b.name } end
+		for _, id in ipairs(data.items) do add(id, tpl.s, nil) end
+	else
+		-- the Guide's boss for each of ours: by name, else by order
+		local byName = {}
+		for _, b in ipairs(tpl.bosses or {}) do byName[normName(b.name)] = b end
+		local lastS
+		for i, db in ipairs(data.bosses) do
+			local gb = byName[normName(db.name)] or (tpl.bosses or {})[i] or {}
+			local enc = gb.enc or -i
+			job.bosses[#job.bosses + 1] = { enc = enc, name = db.name }
+			-- (a boss with nothing for your spec in the Guide: its neighbour's level)
+			local s = gb.s or lastS
+			lastS = s
+			if s then
+				for _, id in ipairs(db.items) do add(id, s, enc) end
+				for kind, id in pairs(db.tokens or {}) do
+					if kind == 0 or kind == armor then add(id, s, enc, db.slot or 0) end
 				end
-				out[#out + 1] = { link = link, itemID = info.itemID, enc = plain(info.encounterID) }
 			end
 		end
 	end
-	return out, missing, diff
+	return out, missing, tpl.diff
 end
 
 local function buildJobs()
@@ -242,42 +342,73 @@ local function startRead()
 	reader:Show()
 end
 
--- a job or two a frame (each is one synchronous read of the Guide)
+-- One job a frame: from its stored template that's cheap; a job without one
+-- reads the Guide once (~30-40 ms). A job whose items the game hadn't sent yet
+-- is read again later on its own, after the rest.
 reader:SetScript("OnUpdate", function(self)
-	if InCombatLockdown() or ejOpen() then
-		if L.state ~= "wait" then L.state = "wait" if GA.OnLootReady then pcall(GA.OnLootReady) end end
-		return
-	end
 	if GetTime() < retryAt then return end
-	if L.state == "wait" then L.state = "reading" end
-	local saved = saveEJ()
-	local done = 0
-	local missingAny = false
-	while readIdx <= #jobs and done < 2 do
+	-- next job still to read (first pass: all; later passes: the incomplete
+	-- ones, and those that were waiting for the Guide)
+	while readIdx <= #jobs and raw[jobs[readIdx]] and not jobs[readIdx].missing and not jobs[readIdx].waitGuide do
+		readIdx = readIdx + 1
+	end
+	if readIdx <= #jobs then
 		local job = jobs[readIdx]
-		local ok, list, missing, diff = pcall(readJob, job)
+		-- from the stored template if there is one (fine in a fight); the Guide
+		-- only when not, and only out of combat with its window closed
+		local ok, list, missing, diff, needGuide = pcall(readJob, job, false)
+		if ok and needGuide then
+			if InCombatLockdown() or ejOpen() then
+				job.waitGuide = true
+				raw[job] = raw[job] or {}
+				readIdx = readIdx + 1
+				return
+			end
+			local saved = saveEJ()
+			ok, list, missing, diff = pcall(readJob, job, true)
+			pcall(restoreEJ, saved)
+		end
+		job.waitGuide = nil
 		if ok then
 			raw[job] = list or {}
 			job.gotDiff = diff
-			if missing and tries < 6 then missingAny = true end
+			job.missing = (missing and tries < 4) or nil
+			job.err = nil
 		else
+			-- kept for /varuz gear loot
 			raw[job] = {}
+			job.missing = nil
+			job.err = tostring(list)
 		end
 		readIdx = readIdx + 1
-		done = done + 1
-	end
-	pcall(restoreEJ, saved)
-	if missingAny then
-		-- read the whole season again in a second, once the items have arrived
-		tries = tries + 1
-		readIdx = 1
-		retryAt = GetTime() + 1
 		return
 	end
-	if readIdx > #jobs then
-		self:Hide()
-		startScore()
+	-- a pass is done: any items still on their way? read just those jobs again
+	-- a little later (2, 4, 6, 8 s), then score whatever arrived
+	local waiting = 0
+	for _, job in ipairs(jobs) do if job.waitGuide then waiting = waiting + 1 end end
+	L.waitGuide = waiting
+	for _, job in ipairs(jobs) do
+		if job.missing then
+			tries = tries + 1
+			readIdx = 1
+			retryAt = GetTime() + 2 * tries
+			return
+		end
 	end
+	if waiting > 0 then
+		-- score what's here now; the rest once the fight ends / the Guide closes
+		readIdx = 1
+		retryAt = GetTime() + 1
+		if L.state ~= "wait" then
+			L.state = "wait"
+			if GA.OnLootReady then pcall(GA.OnLootReady) end
+		end
+		return
+	end
+	L.state = "reading"
+	self:Hide()
+	startScore()
 end)
 
 ---------------------------------------------------------------------------
@@ -485,7 +616,10 @@ local function scoreAll()
 	end
 	-- names for raid bosses
 	for _, src in ipairs(sources) do
-		if src.enc and EJ_GetEncounterInfo then src.boss = plain((EJ_GetEncounterInfo(src.enc))) end
+		src.boss = src.enc and L.BossName(src.enc)
+		if src.enc and not src.boss then
+			for _, b in ipairs(src.job.bosses or {}) do if b.enc == src.enc then src.boss = b.name end end
+		end
 		src.avg = {}
 		for _, mode in ipairs(GA.MODES) do src.avg[mode] = (src.sum[mode] or 0) / math.max(1, src.n) end
 	end
@@ -506,13 +640,15 @@ end
 
 scoreFrame:SetScript("OnUpdate", function(self)
 	if not scorer then self:Hide() return end
-	if InCombatLockdown() then return end
-	sliceStart = debugprofilestop()
+	-- in a fight too, but in half the time a frame (2 ms)
+	sliceStart = debugprofilestop() - (InCombatLockdown() and SLICE_MS / 2 or 0)
 	local ok, err = coroutine.resume(scorer)
 	if not ok then
 		scorer = nil
 		self:Hide()
 		L.state = "ready"
+		L.scoreErr = tostring(err)
+		if GA.OnLootReady then pcall(GA.OnLootReady) end -- (else the window keeps its last message)
 		geterrorhandler()(err)
 		return
 	end
@@ -534,8 +670,27 @@ function startScore()
 	end
 	scoreSig = { all = all, upgraded = L.Settings().upgraded and true or false, view = GA.ViewMode() }
 	L.state = "scoring"
+	L.scoreErr = nil
 	scorer = coroutine.create(scoreAll)
 	scoreFrame:Show()
+	if GA.OnLootReady then pcall(GA.OnLootReady) end -- (the window drops "waiting")
+end
+
+-- /varuz gear loot: where the loot list stands, job by job
+function L.Status()
+	local P = "|cff33ff99GearAdvisor|r: "
+	local store = tplStore()
+	print(P .. ("loot: %s, pass %d, %d jobs%s"):format(L.state, tries, #jobs, L.scoreErr and (", scoring error: " .. L.scoreErr) or ""))
+	for _, job in ipairs(jobs) do
+		local tpl = store[tplKey(job)]
+		local bits = {}
+		bits[#bits + 1] = tpl and (tpl.none and "no such difficulty" or "item level stored") or "|cffffd100item level not read yet|r"
+		bits[#bits + 1] = raw[job] and (#raw[job] .. " items") or "not read"
+		if job.missing then bits[#bits + 1] = "|cffffd100items still loading|r" end
+		if job.waitGuide then bits[#bits + 1] = "|cffffd100waiting for combat / the Guide to close|r" end
+		if job.err then bits[#bits + 1] = "|cffff4040error: " .. job.err .. "|r" end
+		print(("  %s %s: %s"):format(job.name, L.Level(job), table.concat(bits, ", ")))
+	end
 end
 
 -- The window asks for this when it shows the view: reads the Guide again if
@@ -591,6 +746,11 @@ end
 -- Open the Adventure Guide at an instance (and boss). (Its dungeon loot
 -- shows Mythic 0 item levels; GearAdvisor's gains there use your key.)
 function L.OpenGuide(job, enc)
+	-- (the Guide can't be loaded or opened by an addon in a fight)
+	if InCombatLockdown() then
+		print("|cff33ff99GearAdvisor|r: the Adventure Guide can't be opened in combat.")
+		return
+	end
 	if not EncounterJournal and C_AddOns and C_AddOns.LoadAddOn then pcall(C_AddOns.LoadAddOn, "Blizzard_EncounterJournal") end
 	if job.kind == "dungeon" and C_EncounterJournal.SetPreviewMythicPlusLevel then
 		pcall(C_EncounterJournal.SetPreviewMythicPlusLevel, job.key or 0)

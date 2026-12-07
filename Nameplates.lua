@@ -358,6 +358,10 @@ local function build(plate)
 	end
 	f.cast.glow:Hide()
 	f.cast:SetScript("OnUpdate", function(self)
+		if self.holdUntil then
+			if GetTime() >= self.holdUntil then self.holdUntil = nil self:Hide() end
+			return
+		end
 		if not self.timed then return end
 		local now = GetTime()
 		if now >= self.endT then self:Hide() return end
@@ -887,7 +891,7 @@ function Kick.read()
 end
 -- The green border on one cast bar.
 function Kick.paint(cb)
-	if not Kick.ready then
+	if not Kick.ready or cb.holdUntil then
 		for _, t in ipairs(cb.ready) do t:Hide() end
 		return
 	end
@@ -930,10 +934,54 @@ local function updateCastWho(f)
 	if cc then who:SetTextColor(cc[1], cc[2], cc[3]) else who:SetTextColor(1, 1, 1) end
 end
 
+-- Who interrupted a cast: the game names them on the interrupt event (12.x).
+-- Returns a name (it may be hidden from addons: it still draws) and a colour:
+-- YOU in green, a player in their class colour, anyone else in white.
+local function interrupter(guid)
+	if guid == nil then return nil end
+	local pg = plain(UnitGUID("player"))
+	if not isSecret(guid) and pg and guid == pg then return "YOU", 0.3, 1, 0.3 end
+	local name = safe(UnitNameFromGUID, guid)
+	if name == nil or (not isSecret(name) and name == "") then return nil end
+	local _, classFile = safe(UnitClassFromGUID, guid)
+	local cc = plain(classFile) and (CUSTOM_CLASS_COLORS or RAID_CLASS_COLORS or {})[classFile]
+	if cc then return name, cc.r, cc.g, cc.b end
+	return name, 1, 1, 1
+end
+ns.Interrupter = interrupter -- (the target frame's cast bar uses it too)
+
+-- An interrupted cast: the bar stays up a moment, full and red, saying who
+-- kicked it ("Interrupted" alone when the game doesn't say).
+local HOLD = 1.5
+local function showInterrupt(f, by)
+	local cb = f.cast
+	if not cb:IsShown() then return end
+	cb.holdUntil = GetTime() + HOLD
+	cb.timed = false
+	cb:SetMinMaxValues(0, 1)
+	cb:SetValue(1)
+	cb:SetStatusBarColor(0.75, 0.12, 0.1)
+	cb.glow.pulse:Stop()
+	cb.glow:Hide()
+	for _, t in ipairs(cb.ready) do t:Hide() end
+	local name, r, g, b = interrupter(by)
+	if name ~= nil then
+		cb.spell:SetText("Interrupted by")
+		if not pcall(cb.who.SetText, cb.who, name) then cb.who:SetText("") end
+		cb.who:SetTextColor(r, g, b)
+	else
+		cb.spell:SetText("Interrupted")
+		cb.who:SetText("")
+	end
+end
+
 local function updateCast(f)
 	local cb = f.cast
 	if not UnitCastingInfo then cb:Hide() return end
 	local name, icon, startMS, endMS, notInterruptible, channel, spellID = castInfo(f.unit)
+	-- just interrupted: keep showing who did it (a new cast replaces it)
+	if not name and cb.holdUntil and GetTime() < cb.holdUntil then return end
+	cb.holdUntil = nil
 	if not name then cb:Hide() cb.glow.pulse:Stop() cb.glow:Hide() return end
 	cb.channel = channel
 	cb.notInterruptible = notInterruptible
@@ -1422,7 +1470,7 @@ local CAST = {
 
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
-ev:SetScript("OnEvent", function(_, event, unit)
+ev:SetScript("OnEvent", function(_, event, unit, ...)
 	if event == "PLAYER_LOGIN" then
 		for _, e in ipairs({ "NAME_PLATE_CREATED", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "UNIT_HEALTH", "UNIT_MAXHEALTH",
 			"UNIT_NAME_UPDATE", "UNIT_LEVEL", "UNIT_FACTION", "UNIT_FLAGS", "UNIT_CLASSIFICATION_CHANGED", "UNIT_AURA",
@@ -1524,7 +1572,17 @@ ev:SetScript("OnEvent", function(_, event, unit)
 	elseif event == "UNIT_AURA" then
 		auraDirty[unit] = true
 		if not auraQueued then auraQueued = true C_Timer.After(0, auraFlush) end
-	elseif CAST[event] then updateCast(f)
+	elseif CAST[event] then
+		-- interrupted: (unit, castGUID, spellID, interruptedBy). A channel
+		-- that stops with someone named was kicked too.
+		if event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_CHANNEL_STOP" then
+			local by = select(3, ...)
+			if event == "UNIT_SPELLCAST_INTERRUPTED" or isSecret(by) or by ~= nil then
+				showInterrupt(f, by)
+				if f.cast.holdUntil then return end
+			end
+		end
+		updateCast(f)
 	elseif event == "UNIT_THREAT_SITUATION_UPDATE" or event == "UNIT_THREAT_LIST_UPDATE" then updateThreat(f)
 	elseif event == "UNIT_FACTION" or event == "UNIT_FLAGS" then
 		-- Turned friendly (or back): hand the plate back to the game.

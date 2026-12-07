@@ -85,6 +85,8 @@ animator:SetScript("OnUpdate", function(self, elapsed)
 			busy = true
 		end
 		bar:SetValue(bar.cur)
+		-- (the target's health text rides along with its bar)
+		if bar.onEase then bar.onEase(bar.cur, bar.maxv) end
 	end
 	if not busy then self:Hide() end
 end)
@@ -373,16 +375,17 @@ local function setHealthText(f, cur, maxv)
 		fs:SetText(plain(UnitIsGhost(unit)) and "Ghost" or "Dead")
 		return
 	end
-	-- player and pet: the percent only (no raw hit points)
-	local pctOnly = f.isRaid or ((unit == "player" or unit == "pet") and not f.isParty and not f.compact)
+	-- player, target, pet, party and raid: the percent only (no raw hit
+	-- points); one decimal on all but the pet frame
+	local group = f.isRaid or f.isParty or f.compact
+	local pctOnly = group or unit == "player" or unit == "pet" or unit == "target"
+	local oneDecimal = group or unit == "player" or unit == "target"
 	if not isSecret(cur) and not isSecret(maxv) then
 		local pct = (maxv and maxv > 0) and (cur / maxv * 100) or 0
-		if pctOnly and unit == "player" and not f.isRaid then
-			fs:SetFormattedText("%.1f%%", pct) -- (the player frame: one decimal)
+		if pctOnly and oneDecimal then
+			fs:SetFormattedText("%.1f%%", pct)
 		elseif pctOnly then
 			fs:SetFormattedText("%d%%", math.floor(pct + 0.5))
-		elseif f.isParty or f.compact then
-			fs:SetFormattedText("%d%% | %d", math.floor(pct + 0.5), cur)
 		else
 			fs:SetFormattedText("%.1f%% | %d", pct, cur)
 		end
@@ -391,7 +394,7 @@ local function setHealthText(f, cur, maxv)
 	-- Hidden values: let the game format them for us.
 	local pct = UnitHealthPercent and CurveConstants and CurveConstants.ScaleTo100
 		and safe(UnitHealthPercent, unit, false, CurveConstants.ScaleTo100)
-	if pct ~= nil and pctOnly and pcall(fs.SetFormattedText, fs, (unit == "player" and not f.isRaid) and "%.1f%%" or "%.0f%%", pct) then return end
+	if pct ~= nil and pctOnly and pcall(fs.SetFormattedText, fs, oneDecimal and "%.1f%%" or "%.0f%%", pct) then return end
 	if pct ~= nil and pcall(fs.SetFormattedText, fs, "%.1f%% | %s", pct, cur) then return end
 	if not pcall(fs.SetFormattedText, fs, "%s", cur) then fs:SetText("") end
 end
@@ -421,6 +424,8 @@ local function updateHealth(f, snap)
 	if isDead(unit) or isOffline(unit) then cur = 0; maxv = 1 end
 	setBar(f.hp, cur, maxv, snap)
 	f.hp:SetStatusBarColor(healthColor(f))
+	-- easing: the bar's animator counts the text down with it
+	if f.hp.onEase and animating[f.hp] and not isDead(unit) and not isOffline(unit) then return end
 	setHealthText(f, cur, maxv)
 end
 
@@ -438,8 +443,20 @@ local function updatePower(f, snap)
 	local cur, maxv = UnitPower(unit), UnitPowerMax(unit)
 	setBar(f.power, cur, maxv, snap)
 	if f.ptext then
-		-- Party: the number on the bar (mana, rage or energy).
+		-- Party and raid: the number on the bar. Mana as a percent with one
+		-- decimal; rage, energy and the rest as they are.
+		local isMana = plain(token) == "MANA" or plain(ptype) == 0
 		if plain(maxv) == 0 or isDead(unit) or isOffline(unit) then f.ptext:SetText("")
+		elseif isMana and f.isGroup then
+			local c, m = plain(cur), plain(maxv)
+			if c and m and m > 0 then
+				f.ptext:SetFormattedText("%.1f%%", c / m * 100)
+			else
+				-- hidden values: let the game work out the percent
+				local pct = UnitPowerPercent and CurveConstants and CurveConstants.ScaleTo100
+					and safe(UnitPowerPercent, unit, ptype, false, CurveConstants.ScaleTo100)
+				if pct == nil or not pcall(f.ptext.SetFormattedText, f.ptext, "%.1f%%", pct) then f.ptext:SetText("") end
+			end
 		elseif not pcall(f.ptext.SetFormattedText, f.ptext, "%s", cur) then f.ptext:SetText("") end
 	end
 end
@@ -601,15 +618,23 @@ local function masterLooter()
 	return nil
 end
 
--- Role icons from the game's role sheet: tank, healer (damage isn't shown).
-local ROLE_COORDS = { TANK = { 0, 19 / 64, 22 / 64, 41 / 64 }, HEALER = { 20 / 64, 39 / 64, 1 / 64, 20 / 64 } }
+-- Role icons: tank, healer, damage. The game's small role atlases, or its
+-- older role sheet if those are missing.
+local ROLE_ATLAS = { TANK = "roleicon-tiny-tank", HEALER = "roleicon-tiny-healer", DAMAGER = "roleicon-tiny-dps" }
+local ROLE_COORDS = { TANK = { 0, 19 / 64, 22 / 64, 41 / 64 }, HEALER = { 20 / 64, 39 / 64, 1 / 64, 20 / 64 }, DAMAGER = { 20 / 64, 39 / 64, 22 / 64, 41 / 64 } }
+local function hasAtlas(name) return C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(name) ~= nil end
 
 local function updateGroupIcons(f)
 	if not f.groupIcons then return end
 	local n = 0
-	local function add(tex, coords)
+	local function add(tex, coords, atlas)
 		n = n + 1
 		local t = f.groupIcons[n]
+		if atlas and hasAtlas(atlas) then
+			t:SetAtlas(atlas)
+			t:Show()
+			return
+		end
 		t:SetTexture(tex)
 		if coords then t:SetTexCoord(coords[1], coords[2], coords[3], coords[4]) else t:SetTexCoord(0, 1, 0, 1) end
 		t:Show()
@@ -617,12 +642,22 @@ local function updateGroupIcons(f)
 	local unit = f.unit
 	if IsInGroup() and (f.isGroup or unit == "player") and UnitExists(unit) then
 		local role = UnitGroupRolesAssigned and plain(UnitGroupRolesAssigned(unit))
-		if ROLE_COORDS[role or ""] then add("Interface\\LFGFrame\\UI-LFG-ICON-PORTRAITROLES", ROLE_COORDS[role]) end
+		-- no role picked (a group made by hand): yours comes from your spec
+		if (role == nil or role == "NONE") and plain(UnitIsUnit(unit, "player")) and GetSpecialization and GetSpecializationRole then
+			local sp = GetSpecialization()
+			role = sp and GetSpecializationRole(sp) or role
+		end
+		if ROLE_COORDS[role or ""] then add("Interface\\LFGFrame\\UI-LFG-ICON-PORTRAITROLES", ROLE_COORDS[role], ROLE_ATLAS[role]) end
 		if UnitIsGroupLeader and plain(UnitIsGroupLeader(unit)) then add("Interface\\GroupFrame\\UI-Group-LeaderIcon") end
 		local ml = masterLooter()
 		if ml and plain(UnitIsUnit(unit, ml)) then add("Interface\\GroupFrame\\UI-Group-MasterLooter") end
 	end
 	for i = n + 1, #f.groupIcons do f.groupIcons[i]:Hide() end
+	-- raid frames: the name starts after the icons, so they don't cover it
+	if f.isRaid and f.name and f.nameIcons ~= n then
+		f.nameIcons = n
+		f.name:SetPoint("TOPLEFT", f.hp, "TOPLEFT", n > 0 and (4 + 13 * n) or 4, -3)
+	end
 end
 
 -- Target: a thin gold edge for elites and bosses, silver for rares.
@@ -709,6 +744,13 @@ function UF.UpdateCombat(on)
 end
 
 local target = createUnitFrame("VaruzForeverTargetFrame", "target", LAYOUT.target)
+-- The target's percent counts down smoothly with its bar instead of jumping
+-- a chunk at each hit (only while the game shows real numbers; hidden ones
+-- can't be counted).
+target.hp.onEase = function(cur, maxv)
+	if isDead(target.unit) then return end
+	setHealthText(target, math.floor(cur + 0.5), maxv)
+end
 target.watched = true
 target.name = makeText(target, 13)
 target.name:SetPoint("BOTTOMLEFT", target, "TOPLEFT", 1, 4)
@@ -753,6 +795,9 @@ end
 local function updateCast()
 	if not UnitCastingInfo then castBar:Hide() return end
 	local name, icon, startMS, endMS, notInterruptible, channel = castInfo()
+	-- just interrupted: keep showing who did it (a new cast replaces it)
+	if not name and castBar.holdUntil and GetTime() < castBar.holdUntil then return end
+	castBar.holdUntil = nil
 	if not name then castBar:Hide() return end
 	castBar.channel = channel
 	if not pcall(castBar.spell.SetText, castBar.spell, name) then castBar.spell:SetText("") end
@@ -779,6 +824,10 @@ local function updateCast()
 end
 
 castBar:SetScript("OnUpdate", function(self)
+	if self.holdUntil then
+		if GetTime() >= self.holdUntil then self.holdUntil = nil self:Hide() end
+		return
+	end
 	if not self.timed then return end
 	local now = GetTime()
 	if now >= self.endT then self:Hide() return end
@@ -794,7 +843,31 @@ for _, e in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLC
 	"UNIT_SPELLCAST_INTERRUPTIBLE", "UNIT_SPELLCAST_NOT_INTERRUPTIBLE" }) do
 	pcall(castEvents.RegisterUnitEvent, castEvents, e, "target")
 end
-castEvents:SetScript("OnEvent", updateCast)
+-- Interrupted: the bar stays up a moment, full and red, saying who kicked
+-- it (event args: unit, castGUID, spellID, interruptedBy).
+castEvents:SetScript("OnEvent", function(_, event, _, _, _, by)
+	if (event == "UNIT_SPELLCAST_INTERRUPTED" or (event == "UNIT_SPELLCAST_CHANNEL_STOP" and (isSecret(by) or by ~= nil)))
+		and castBar:IsShown() then
+		castBar.holdUntil = GetTime() + 1.5
+		castBar.timed = false
+		castBar:SetMinMaxValues(0, 1)
+		castBar:SetValue(1)
+		castBar:SetStatusBarColor(0.75, 0.12, 0.1)
+		castBar.time:SetText("")
+		local name, r, g, b
+		if ns.Interrupter then name, r, g, b = ns.Interrupter(by) end
+		if name ~= nil then
+			-- "Interrupted by " plain, the name in its colour
+			local ok = pcall(castBar.spell.SetFormattedText, castBar.spell, "Interrupted by |cff%02x%02x%02x%s|r",
+				r * 255, g * 255, b * 255, name)
+			if not ok then castBar.spell:SetText("Interrupted") end
+		else
+			castBar.spell:SetText("Interrupted")
+		end
+		return
+	end
+	updateCast()
+end)
 
 ---------------------------------------------------------------------------
 -- Buffs and debuffs, like the game's own frames show them:
@@ -2104,6 +2177,7 @@ local function placeName(f, spec, file, left, width)
 		bg:SetAllPoints()
 		gradient(bg, "VERTICAL", 0.02, 0.02, 0.02, 0.94, 0.22, 0.20, 0.18, 0.94)
 		cut(tab, file, bg, { bg })
+		f.nameTab = tab
 		f.name:SetParent(tab)
 		f.name:ClearAllPoints()
 		-- One side only. A right anchor gives the line a width, and a hidden
@@ -2265,7 +2339,18 @@ function UF.applySkin(style)
 					t:ClearAllPoints()
 					t:SetPoint("CENTER", f.hp, "TOPLEFT", r + 8 + (i - 1) * 13, 0)
 				end
-				if f.isParty then placeName(f, spec, file, math.floor(r + 2), math.floor(w * 0.62)) end
+				if f.isParty then
+					placeName(f, spec, file, math.floor(r + 2), math.floor(w * 0.62))
+					-- the name tab would cover them: on the tab's right end instead
+					if f.nameTab then
+						for i, t in ipairs(f.groupIcons) do
+							t:SetParent(f.nameTab)
+							t:ClearAllPoints()
+							t:SetSize(13, 13)
+							t:SetPoint("CENTER", f.nameTab, "RIGHT", -10 - (i - 1) * 14, 0)
+						end
+					end
+				end
 			end
 		elseif f.unit == "targettarget" and f.name and spec.name == "tab" then
 			-- Same width as the bar, so the slant lines up with it instead of

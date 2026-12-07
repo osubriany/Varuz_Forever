@@ -964,10 +964,14 @@ local function lootRows(r, mode, p, out)
 	end
 	-- 2. not ready yet
 	if L.state == "wait" then
-		out[#out + 1] = { text = YELLOW .. (InCombatLockdown() and "Waiting for combat to end to read the Adventure Guide."
-			or "Close the Adventure Guide so GearAdvisor can read its loot.") .. "|r" }
+		-- the loot lists are stored; only the item level of a new key level /
+		-- difficulty is read from the Guide, once
+		local n = L.waitGuide or 0
+		local what = n == 1 and "1 place still needs" or (n .. " places still need")
+		out[#out + 1] = { text = YELLOW .. what .. " its item level from the Adventure Guide (read once, then kept). "
+			.. (InCombatLockdown() and "Waiting for combat to end." or "Close the Adventure Guide to continue.") .. "|r" }
 	elseif L.state == "reading" or L.state == "scoring" then
-		out[#out + 1] = { text = YELLOW .. (L.state == "reading" and "Reading this season's loot from the Adventure Guide..." or "Scoring the loot against your sets...") .. "|r" }
+		out[#out + 1] = { text = YELLOW .. (L.state == "reading" and "Reading this season's loot list..." or "Scoring the loot against your sets...") .. "|r" }
 	end
 	if #L.items == 0 then
 		if L.state == "ready" then out[#out + 1] = { text = GREY .. "No loot for your spec found at these levels.|r" } end
@@ -1130,17 +1134,15 @@ local function lootVerdict(mode, p)
 	equipB:Show()
 	if #L.items == 0 or not (bestD or bestR) then
 		if L.state ~= "ready" then
-			verdict:SetText("Reading the Adventure Guide...")
+			verdict:SetText(L.state == "wait" and "Waiting to finish..." or "Reading the loot list...")
 			verdictSub:SetText(GREY .. "this season's loot for your spec|r")
 		else
 			verdict:SetText(GREEN .. "Nothing here beats your gear|r")
 			verdictSub:SetText(GREY .. "at these levels; try a higher key or difficulty|r")
 		end
 		cardAccent:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.9)
-		equipB:SetText("Open Adventure Guide")
-		equipB.tip = "The Adventure Guide's loot lists."
-		equipB.fn = function() if not EncounterJournal then pcall(C_AddOns.LoadAddOn, "Blizzard_EncounterJournal") end if ToggleEncounterJournal then ToggleEncounterJournal() end end
-		equipB:Enable()
+		-- (no button while there's nothing to open)
+		equipB:Hide()
 		return
 	end
 	local main, other = bestD, bestR
@@ -1342,6 +1344,10 @@ function ns.GearCommand(arg)
 	if arg == "aoe" or arg == "st" then
 		d.mode = arg == "aoe" and "aoe" or nil
 		print(P .. "GearAdvisor shows your " .. GA.MODE_NAME[arg] .. " set")
+	elseif arg == "loot" then
+		GA.Loot.Status()
+	elseif arg == "lootalert" then
+		GA.LootAlertTest()
 	elseif arg:match("^equip") then
 		local m = arg:match("^equip%s+(%a+)")
 		equipBest((m == "aoe" or m == "st") and m or nil)

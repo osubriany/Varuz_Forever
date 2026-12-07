@@ -148,6 +148,7 @@ local FEATURES = {
 	{ key = "bagOrder", short = "slots as packed", label = "Bag order", desc = "Under One bag window. Each bag's own slots in the order the bag holds them, empty ones included, instead of sections. Alt+right-click marks an item Keep, Useful or Important; Restack packs those first", defaultOff = true },
 	{ key = "sellJunk", short = "grays sold for you", label = "Sell junk at vendors", desc = "When you talk to a vendor, every gray item, and anything you marked as junk, that's worth something is sold for you (never Perma items), and chat says how much you got. They can be bought back from the vendor" },
 	{ key = "lootFeed", short = "loot beside you", label = "Loot beside you", desc = "What you loot shows left of your character for a few seconds (+3 Bismuth), fading in and out, with your coin too. More of the same item adds to its line. Quest items are gold with a !. Shift-drag a line to move them" },
+	{ key = "lootUpgradeAlert", short = "their drop, your upgrade", label = "Upgrade looted by someone else", desc = "In a dungeon or raid, when someone else in your group loots gear that would be an upgrade for you (GearAdvisor's scoring), a card pops up with the item, who got it, and how much it would add for you. Whisper asks them for it with the item linked (Shift-click to edit the message first). Drag a card to move them; they close after two minutes. Test: /varuz gear lootalert" },
 	{ key = "fastLoot", short = "take it all at once", label = "Fast loot", desc = "When a loot window opens, everything in it is taken at once. The window stays only when your bags are full or an item needs you to confirm. Hold Shift while looting to get the normal window" },
 	{ key = "auctionSell", short = "what to sell, one click", label = "Auction sell list", desc = "On the Auction House's Sell tab, a panel to the right lists everything in your bags you can auction, most valuable first. Click one to put it in the sell frame at its full quantity (Shift-click: one). Prices the auction house showed you are remembered, with their age, and the list says when a vendor pays more. After you post, the next item goes in by itself. Right-click to hide an item from the list" },
 	{ key = "autoRepair", short = "repair at vendors", label = "Auto repair", desc = "When you open a vendor that repairs, your damaged gear is repaired. Guild funds first, under this, pays from the guild bank" },
@@ -646,7 +647,7 @@ local CATEGORIES = {
 	} },
 	{ "Bags & loot", {
 		{ "bagWindow", children = { "bagOrder" }, choosers = { "bagStacks", "bankStacks" } },
-		"sellJunk", "auctionSell", "lootFeed", "fastLoot",
+		"sellJunk", "auctionSell", "lootFeed", "fastLoot", "lootUpgradeAlert",
 		{ "autoRepair", children = { "guildRepair" } },
 	} },
 	{ "Groups", {
