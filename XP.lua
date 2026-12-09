@@ -2,6 +2,7 @@
 -- Moved out of Varuz_Forever.lua (that file was at Lua's 200-local limit).
 
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("XP") -- timed under /varuz perf deep
 local isSecret, safe, F = ns.isSecret, ns.safe, ns.F
 
 ---------------------------------------------------------------------------

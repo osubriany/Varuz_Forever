@@ -6,6 +6,7 @@
 -- Offline members stay gray, as the game shows them.
 
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("Guild") -- timed under /varuz perf deep
 
 local function on() return ns.F("guildRoster") end
 local safe, isSecret = ns.safe, ns.isSecret

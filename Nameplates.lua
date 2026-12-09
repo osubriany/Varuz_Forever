@@ -22,6 +22,7 @@
 -- details from addons: those parts then fall back to what the game will show.
 
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("Nameplates") -- timed under /varuz perf deep
 
 local safe, isSecret = ns.safe, ns.isSecret
 local function plain(v) if isSecret(v) then return nil end return v end

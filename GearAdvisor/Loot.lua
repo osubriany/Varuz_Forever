@@ -14,6 +14,7 @@
 --   * The Guide is only read while its window is closed, a few items a
 --     frame, out of combat; its own settings are put back afterwards.
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("GearAdvisor Loot") -- timed under /varuz perf deep
 local GA = ns.GearAdvisor
 local safe, isSecret = ns.safe, ns.isSecret
 local function plain(v) if v == nil or isSecret(v) then return nil end return v end
@@ -522,6 +523,7 @@ local function atKeyLevel(it, key)
 	up.keyAdjusted = true
 	return up
 end
+L.AtKey = atKeyLevel
 
 ---------------------------------------------------------------------------
 -- Scoring: a few ms a frame

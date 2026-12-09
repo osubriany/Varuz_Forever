@@ -14,6 +14,7 @@
 -- /tm or /worldmarker. Only a real click can run it.
 
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("MarkerWheel") -- timed under /varuz perf deep
 
 local P = "|cff66ccffVaruz_Forever|r: "
 local RAID_ICON = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_"

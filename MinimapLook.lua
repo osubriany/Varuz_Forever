@@ -3,6 +3,7 @@
 -- Off while SexyMap is loaded.
 
 local _, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("MinimapLook") -- timed under /varuz perf deep
 local isSecret = ns.isSecret
 
 local LOOKS = {

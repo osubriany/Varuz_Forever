@@ -4,6 +4,7 @@
 -- your own gold pays, and chat says why.
 
 local _, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("AutoRepair") -- timed under /varuz perf deep
 
 local P = "|cff66ccffVaruz_Forever|r: "
 local tried

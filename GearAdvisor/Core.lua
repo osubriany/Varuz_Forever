@@ -12,6 +12,7 @@
 --     with its own weights, tier values and effect values.
 --   * Keep / Sell: see ns.GearAdvisor.Verdict. Kept if either set wants it.
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("GearAdvisor Core") -- timed under /varuz perf deep
 local safe, isSecret = ns.safe, ns.isSecret
 local function plain(v) if v == nil or isSecret(v) then return nil end return v end
 
@@ -224,18 +225,109 @@ local function statsIn(text)
 end
 
 local items = {} -- link -> info
-local function readItem(link)
+
+-- Reading an item off its tooltip lines instead of its link. The Great Vault
+-- builds its Mythic+ rewards' links on the Mythic Keystone item, so the link,
+-- its item ID and its stats all describe a keystone; the tooltip is the piece.
+local function slotByLabel()
+	local byName = {}
+	for key in pairs(LOC_SLOTS) do
+		local label = _G[key]
+		if type(label) == "string" and not byName[label] then byName[label] = key end
+	end
+	return byName
+end
+local function tipText(line)
+	local t = line and line.leftText
+	if type(t) == "string" and not isSecret(t) then return t end
+end
+local function tipItem(tip)
+	local lines = type(tip) == "table" and tip.lines or {}
+	local name = tipText(lines[1])
+	local lvlPat = (type(ITEM_LEVEL) == "string" and ITEM_LEVEL or "Item Level %d"):gsub("%%d", "(%%d+)")
+	local byName = slotByLabel()
+	local ilvl, equipLoc
+	for _, line in ipairs(lines) do
+		local t = tipText(line)
+		if t then
+			if not ilvl then ilvl = tonumber(t:match(lvlPat)) end
+			if not equipLoc and byName[t] then equipLoc = byName[t] end
+		end
+	end
+	return name, ilvl, equipLoc
+end
+local TIP_STATS = { "ITEM_MOD_AGILITY_SHORT", "ITEM_MOD_STRENGTH_SHORT", "ITEM_MOD_INTELLECT_SHORT", "ITEM_MOD_CRIT_RATING_SHORT",
+	"ITEM_MOD_HASTE_RATING_SHORT", "ITEM_MOD_MASTERY_RATING_SHORT", "ITEM_MOD_VERSATILITY" }
+local function tipStats(tip)
+	local byLabel = {}
+	for _, key in ipairs(TIP_STATS) do
+		local label = _G[key]
+		if type(label) == "string" then byLabel[label] = key end
+	end
+	local stats = {}
+	for _, line in ipairs(type(tip) == "table" and tip.lines or {}) do
+		local t = tipText(line)
+		if t then
+			local n, label = t:match("^%+([%d,%.]+) (.+)$")
+			local key = label and byLabel[label]
+			if key then stats[key] = (stats[key] or 0) + (tonumber((n:gsub("[,%.]", ""))) or 0) end
+			local dps = t:match("%(([%d,%.]+) damage per second%)")
+			if dps then stats.ITEM_MOD_DAMAGE_PER_SECOND_SHORT = tonumber((dps:gsub(",", ""))) end
+		end
+	end
+	return stats
+end
+
+local function readItem(link, tip)
 	if type(link) ~= "string" or isSecret(link) then return nil end
-	local it = items[link]
+	local tipName, tipIlvl, tipLoc
+	if tip then tipName, tipIlvl, tipLoc = tipItem(tip) end
+	local key = tip and ("tip|" .. tostring(tipName) .. "|" .. tostring(tipIlvl) .. "|" .. link) or link
+	local it = items[key]
 	if it ~= nil then return it or nil end
 	local p = GA.Profile()
 	if not p then return nil end
-	local name, _, _, ilvl, reqLevel, _, _, _, equipLoc, _, _, classID, subclassID, _, _, setID = safe(C_Item.GetItemInfo or GetItemInfo, link)
-	if type(name) ~= "string" or isSecret(name) then return nil end -- not loaded yet: try later
+	local name, ilvl, reqLevel, equipLoc, classID, subclassID, setID, _
+	if tip then
+		name, ilvl, equipLoc = tipName, tipIlvl, tipLoc
+	else
+		name, _, _, ilvl, reqLevel, _, _, _, equipLoc, _, _, classID, subclassID, _, _, setID = safe(C_Item.GetItemInfo or GetItemInfo, link)
+	end
+	GA.readFail = GA.readFail or {}
+	if type(name) ~= "string" or isSecret(name) then GA.readFail[link] = "no item info yet" return nil end -- not loaded yet: try later
+	-- Some links (the Great Vault's) come back without the slot, or as
+	-- INVTYPE_NON_EQUIP_IGNORE. Ask by the link, then by the plain item ID, then
+	-- read the slot line off the tooltip ("Back").
+	if not LOC_SLOTS[equipLoc or ""] and not tip then
+		local instant = C_Item.GetItemInfoInstant or GetItemInfoInstant
+		local id = tonumber(link:match("item:(%d+)"))
+		for _, what in ipairs({ link, id }) do
+			local _, _, _, eq = safe(instant, what)
+			if type(eq) == "string" and not isSecret(eq) and LOC_SLOTS[eq] then equipLoc = eq break end
+		end
+	end
+	if not LOC_SLOTS[equipLoc or ""] and not tip and C_TooltipInfo and C_TooltipInfo.GetHyperlink then
+		local byName = slotByLabel()
+		local data = safe(C_TooltipInfo.GetHyperlink, link)
+		for _, line in ipairs(type(data) == "table" and data.lines or {}) do
+			local t = line.leftText
+			if type(t) == "string" and not isSecret(t) and byName[t] then equipLoc = byName[t] break end
+		end
+	end
 	local slots = LOC_SLOTS[equipLoc or ""]
-	if not slots then items[link] = false return nil end
-	ilvl = plain(safe(C_Item.GetDetailedItemLevelInfo or GetDetailedItemLevelInfo, link)) or ilvl
-	local itemID = tonumber(link:match("item:(%d+)"))
+	if not slots then
+		if tip then
+			local n = type(tip.lines) == "table" and #tip.lines or 0
+			GA.readFail[link] = ("tooltip '%s', %d lines, no slot"):format(tostring(name), n)
+		else
+			GA.readFail[link] = ("not gear: item %s, %s"):format(tostring(link:match("item:(%d+)")), tostring(equipLoc):gsub("^INVTYPE_", ""))
+		end
+		-- only remember it for real: an item with no slot at all, not a half-loaded one
+		if equipLoc and equipLoc ~= "" then items[key] = false end
+		return nil
+	end
+	if not tip then ilvl = plain(safe(C_Item.GetDetailedItemLevelInfo or GetDetailedItemLevelInfo, link)) or ilvl end
+	local itemID = (not tip) and tonumber(link:match("item:(%d+)")) or nil
 	it = { link = link, id = itemID, name = name, ilvl = ilvl or 0, slots = slots, equipLoc = equipLoc, setID = plain(setID),
 		agi = 0, wdps = 0, sockets = 0, r = { crit = 0, haste = 0, mastery = 0, vers = 0 },
 		procs = {}, flat = 0, flatAoe = 0, notes = {}, setProcs = {} }
@@ -247,7 +339,7 @@ local function readItem(link)
 	end
 	if type(reqLevel) == "number" and reqLevel > (UnitLevel("player") or 0) then usable = false end
 	-- stats
-	local stats = safe(C_Item.GetItemStats or GetItemStats, link)
+	local stats = tip and tipStats(tip) or safe(C_Item.GetItemStats or GetItemStats, link)
 	local hasPrimary, otherPrimary = false, false
 	for k, v in pairs(type(stats) == "table" and stats or {}) do
 		if type(v) == "number" then
@@ -264,7 +356,7 @@ local function readItem(link)
 	if otherPrimary and not hasPrimary then usable = false end
 	-- tooltip: track, unique, embellished, red text, effects
 	local known = itemID and p.known[itemID]
-	local data = C_TooltipInfo and C_TooltipInfo.GetHyperlink and safe(C_TooltipInfo.GetHyperlink, link)
+	local data = tip or (C_TooltipInfo and C_TooltipInfo.GetHyperlink and safe(C_TooltipInfo.GetHyperlink, link))
 	local effectLines, setLines = {}, {}
 	local gemLines, enchText = {}, nil
 	local LT = Enum and Enum.TooltipDataLineType or {}
@@ -367,7 +459,7 @@ local function readItem(link)
 		if e then it.setProcs[#it.setProcs + 1] = { need = sl[1], e = e } end
 	end
 	it.usable = usable
-	items[link] = it
+	items[key] = it
 	return it
 end
 GA.ReadItem = readItem
@@ -778,8 +870,11 @@ local function solve(mode, wornSet, pool, upgraded)
 	local inBest = {}
 	for _, c in pairs(cur) do inBest[c.key] = true end
 	local label = MODE_NAME[mode]
+	local spareFloor = {} -- slot group -> the value a piece must beat to be a kept spare
 	for g, list in pairs(bySlotGroup) do
 		table.sort(list, function(x, y) return x.value > y.value end)
+		local need = NEED[g] or 1
+		spareFloor[g] = #list >= need and list[need].value or -math.huge
 		for i, e in ipairs(list) do
 			local c = e.c
 			local it, why = c.it, nil
@@ -799,7 +894,8 @@ local function solve(mode, wornSet, pool, upgraded)
 	rWorn = copyR(rWorn)
 	scoring = nil
 	return { mode = mode, best = cur, score = best, wornScore = wornScore, tierBest = tierBest, tierWorn = tierWorn,
-		rBest = rBest, rWorn = rWorn, swaps = swaps, spend = spend, keep = keep, at = GetTime(), profile = p }
+		rBest = rBest, rWorn = rWorn, swaps = swaps, spend = spend, keep = keep, at = GetTime(), profile = p,
+		spareFloor = spareFloor, wornTrack = wornTrack }
 end
 
 local function solveAll()
@@ -861,6 +957,53 @@ function GA.Verdict(link)
 	local v = keepAll[link]
 	if v == nil then return nil end
 	return v and true or false, v or nil
+end
+
+-- The same keep / sell verdict for an item outside your bags (the bank, the
+-- Warband bank): kept when either set would take it, when it beats a slot's
+-- kept spares, or for the same reasons a bag spare is kept. Never part of the
+-- solve itself (a bank piece can't be equipped from there).
+local extraCache, extraFor = {}, nil
+function GA.ExtraVerdict(link)
+	if type(link) ~= "string" or isSecret(link) then return nil end
+	local v = keepAll[link]
+	if v ~= nil then return v and true or false, v or nil end
+	if InCombatLockdown() or not next(results) then return nil end
+	if extraFor ~= results then extraFor = results wipe(extraCache) end
+	local c = extraCache[link]
+	if c ~= nil then return c and true or false, c or nil end
+	local it = readItem(link)
+	if not (it and it.usable) then return nil end
+	local why = false
+	for _, mode in ipairs(MODES) do
+		local r = results[mode]
+		if r and r.best and r.spareFloor and not why then
+			local set = {}
+			for slot, cc in pairs(r.best) do set[slot] = cc.it end
+			local was = scoring
+			scoring = mode
+			local bestHere = -math.huge
+			for _, slot in ipairs(it.slots) do
+				local old = set[slot]
+				set[slot] = it
+				local s = scoreSet(set)
+				set[slot] = old
+				if s > bestHere then bestHere = s end
+			end
+			scoring = was
+			local g = it.slots[1]
+			local label = MODE_NAME[mode]
+			if bestHere > r.score + minGain(r.profile) then why = ("would improve your %s set"):format(label)
+			elseif bestHere > (r.spareFloor[g] or -math.huge) then why = ("better than your %s spares for %s"):format(label, SLOT_NAME[g])
+			elseif it.track and r.wornTrack and r.wornTrack[g] and it.track >= r.wornTrack[g] then why = "same upgrade track as what you wear: other combinations may need it"
+			elseif it.setID and TIER_SLOT[g] then why = "tier piece"
+			elseif it.emb then why = "embellished"
+			elseif it.known then why = it.known
+			elseif it.unknown then why = "has an effect GearAdvisor can't score: sim it" end
+		end
+	end
+	extraCache[link] = why
+	return why and true or false, why or nil
 end
 
 -- Where an item sits in each set: { st = {slot, worn, gain}, aoe = ... }.
@@ -925,11 +1068,12 @@ end
 
 -- An item link against both sets: { st = {gain, slot, pct}, aoe = {...} }, it.
 -- nil while the item isn't loaded, or when your spec can't use it.
-function GA.GainFor(link)
+-- (tip: the item's tooltip data, read instead of the link; see tipItem)
+function GA.GainFor(link, tip)
 	local p = GA.Profile()
 	if not p or InCombatLockdown() then return nil end
 	GA.Result()
-	local it = readItem(link)
+	local it = readItem(link, tip)
 	if not (it and it.usable) then return nil, it end
 	local out = {}
 	for _, mode in ipairs(MODES) do
@@ -995,6 +1139,20 @@ function GA.GainForItemMaxed(it, mode)
 	scoring = was
 	if not bestGain then return nil end
 	return bestGain, bestSlot, bestGain / p.baseDps * 100
+end
+
+-- A read item fully upgraded against your set fully upgraded, per set:
+-- { st = {g, slot, pct}, aoe = ... }, plus the rank it was taken to ("6/6").
+-- nil when it's already at the top of its track (as it drops is the answer).
+function GA.MaxedGains(it)
+	if not (it and it.usable and it.upCur and it.upMax and it.upCur < it.upMax) then return nil end
+	local up = GA.MaxedCopy(it)
+	local out
+	for _, mode in ipairs(MODES) do
+		local g, slot, pct = GA.GainForItemMaxed(up, mode)
+		if g then out = out or {} out[mode] = { g = g, slot = slot, pct = pct } end
+	end
+	return out, ("%d/%d"):format(it.upMax, it.upMax)
 end
 
 -- Why an item scores what it does in a slot of `mode`'s best set, against

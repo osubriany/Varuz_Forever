@@ -8,6 +8,7 @@
 -- In a fight the macro keeps the last list (the game won't let it change).
 
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("QuestMobKey") -- timed under /varuz perf deep
 
 local KEY = "CLICK VaruzForeverQuestMobTarget:LeftButton"
 _G["BINDING_NAME_" .. KEY] = "Target nearest quest mob or rare"

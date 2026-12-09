@@ -8,6 +8,7 @@
 --     for that slot on a better upgrade track (two Myth rings vs a Hero one): Sell.
 -- c is BagWindow's tooltip scan for the slot (newLook, known, red, sells, inSet).
 local _, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("BagLearn") -- timed under /varuz perf deep
 local isSecret, safe = ns.isSecret, ns.safe
 local getInstant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
 local getSpell = (C_Item and C_Item.GetItemSpell) or GetItemSpell

@@ -10,6 +10,7 @@
 --     difficulty chosen there).
 -- All out of combat; nothing here touches protected frames.
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("GearAdvisor Hooks") -- timed under /varuz perf deep
 local GA = ns.GearAdvisor
 local P = "|cff40c8f0Varuz Forever|r: "
 local GREEN, GREY, GOLD = "|cff66ff66", "|cff9aa1ad", "|cffffd100"
@@ -17,16 +18,34 @@ local GREEN, GREY, GOLD = "|cff66ff66", "|cff9aa1ad", "|cffffd100"
 local function on() return GA.Profile() ~= nil end
 
 -- "+1.2% ST  +0.4% AoE" for an item link; nil while it isn't loaded.
-local function gainText(link, short)
-	local g, it = GA.GainFor(link)
-	if not g then
-		if it and not it.usable then return GREY .. "not for you|r", -math.huge end
-		return nil
+-- A hidden tooltip loaded with a vault reward, read back as tooltip data
+-- ({ lines = { {leftText=...}, ... } }), the way the vault shows it.
+local scanTip
+function GA.ScanWeeklyTip(dbid)
+	if not dbid then return nil end
+	if not scanTip then
+		scanTip = CreateFrame("GameTooltip", "VaruzGAVaultScanTip", nil, "GameTooltipTemplate")
 	end
+	scanTip:SetOwner(WorldFrame, "ANCHOR_NONE")
+	scanTip:ClearLines()
+	if not (scanTip.SetWeeklyReward and pcall(scanTip.SetWeeklyReward, scanTip, dbid)) then return nil end
+	local lines = {}
+	for i = 1, scanTip:NumLines() do
+		local fs = _G["VaruzGAVaultScanTipTextLeft" .. i]
+		local t = fs and fs:GetText()
+		if type(t) == "string" and not (ns.isSecret and ns.isSecret(t)) then lines[#lines + 1] = { leftText = t } end
+	end
+	scanTip:Hide()
+	if #lines < 3 then return nil end
+	return { lines = lines }
+end
+
+-- "+1.2% ST  +0.4% AoE" for a { st = {pct}, aoe = {pct} } table, and the top pct
+local function pctParts(g, short)
 	local parts, top = {}, -math.huge
 	for _, mode in ipairs(GA.MODES) do
-		local e = g[mode]
-		if e then
+		local e = g and g[mode]
+		if e and e.pct then
 			if e.pct > top then top = e.pct end
 			local label = short and (mode == "st" and "ST" or "AoE") or (mode == "st" and "single target" or "AoE")
 			parts[#parts + 1] = (e.pct > 0.05 and GREEN or GREY) .. ("%+.1f%%|r %s"):format(e.pct, label)
@@ -35,7 +54,41 @@ local function gainText(link, short)
 	if #parts == 0 then return nil end
 	return table.concat(parts, "  "), top
 end
+GA.PctParts = pctParts
+
+-- An item's gain line. A piece that can still be upgraded is shown fully
+-- upgraded against your gear fully upgraded ("6/6 +1.4% ST  +1.2% AoE"):
+-- that's what decides whether it's worth taking. Also returns the as-it-drops
+-- text and the fully upgraded text on their own (for hover tooltips).
+local function gainText(link, short, tip)
+	local g, it = GA.GainFor(link, tip)
+	if not g then
+		if it and not it.usable then return GREY .. "not for you|r", -math.huge end
+		return nil
+	end
+	local now, top = pctParts(g, short)
+	if not now then return nil end
+	local mg, rank
+	if GA.MaxedGains then mg, rank = GA.MaxedGains(it) end
+	local maxed, mtop = pctParts(mg, short)
+	if maxed then return rank .. " " .. maxed, mtop, now, rank .. " " .. maxed end
+	return now, top, now, nil
+end
 GA.GainText = gainText
+
+-- why an item got no gain line (shown in grey where the gain would go)
+function GA.WhyNoGain(link, tip)
+	if InCombatLockdown() then return "GearAdvisor: after combat" end
+	if not GA.Profile() then return "GearAdvisor: no profile for this spec" end
+	local g, it = GA.GainFor(link, tip)
+	if not it then return "GA: " .. ((GA.readFail and GA.readFail[link]) or "item data not loaded") end
+	if g and next(g) == nil then
+		local why = GA.Explain(it, it.slots and it.slots[1], "st")
+		if why and why ~= "" then return why end
+		return "GearAdvisor: can't be fitted into your set"
+	end
+	return "GearAdvisor: no score"
+end
 
 ---------------------------------------------------------------------------
 -- A slot's options, ranked (the window's "By slot" view and the character
@@ -289,24 +342,114 @@ if QuestInfo_Display then hooksecurefunc("QuestInfo_Display", function() pcall(p
 ---------------------------------------------------------------------------
 -- Great Vault
 ---------------------------------------------------------------------------
-local function paintVault()
+-- A vault item's data often isn't loaded the moment the vault opens: ask for
+-- it, and paint again shortly for any piece that couldn't be scored yet.
+local paintVault
+local function vaultRetry(tries)
+	if tries >= 6 then return end
+	C_Timer.After(0.5, function() pcall(paintVault, tries + 1) end)
+end
+paintVault = function(tries)
+	tries = tries or 0
 	local f = WeeklyRewardsFrame
 	if not (f and f:IsShown()) or InCombatLockdown() or not on() then return end
+	local missing = false
 	for _, a in ipairs(f.Activities or {}) do
 		local info = a.info
 		local link
-		local reward = info and info.rewards and info.rewards[1]
-		if reward and reward.itemDBID and C_WeeklyRewards.GetItemHyperlink then
+		-- the item: not always the first reward listed (a currency can come first)
+		-- Mythic+ rows also list the Mythic Keystone as a reward: skip it, as the
+		-- vault itself does. Best of all, the item the vault's frame shows.
+		local reward
+		local shown = a.ItemFrame and a.ItemFrame.displayedItemDBID
+		local function isKey(r)
+			if r.id == 180653 then return true end
+			local ok, k = pcall(C_Item.IsItemKeystoneByID or function() end, r.id)
+			return ok and k == true
+		end
+		for _, r in ipairs(info and info.rewards or {}) do
+			if r.itemDBID and shown and r.itemDBID == shown then reward = r break end
+		end
+		if not reward then
+			for _, r in ipairs(info and info.rewards or {}) do
+				if r.itemDBID and not isKey(r) then reward = r break end
+			end
+		end
+		-- The item link the vault's tooltip is built from is the real piece. The
+		-- one from GetItemHyperlink can be a stand-in that isn't even gear
+		-- (INVTYPE_NON_EQUIP_IGNORE), with nothing GearAdvisor can score.
+		local tip
+		if reward and C_TooltipInfo and C_TooltipInfo.GetWeeklyReward then
+			local ok, data = pcall(C_TooltipInfo.GetWeeklyReward, reward.itemDBID)
+			if ok and type(data) == "table" then
+				local h = data.hyperlink
+				if type(h) == "string" and not (ns.isSecret and ns.isSecret(h)) and h:find("item:") then link = h end
+				-- Mythic+ rewards: the link is the Mythic Keystone's (180653), so read
+				-- the piece off the tooltip the vault shows instead
+				local id = link and tonumber(link:match("item:(%d+)"))
+				if id == 180653 or (id and C_Item.GetItemInfoInstant and select(4, C_Item.GetItemInfoInstant(id)) == "INVTYPE_NON_EQUIP_IGNORE") then
+					-- the tooltip as the vault draws it (a hidden copy loaded with the
+					-- same reward); the data API's copy can lack the slot line
+					tip = GA.ScanWeeklyTip and GA.ScanWeeklyTip(reward.itemDBID) or data
+				end
+			end
+		end
+		if not link and reward and C_WeeklyRewards.GetItemHyperlink then
 			link = C_WeeklyRewards.GetItemHyperlink(reward.itemDBID)
+		end
+		-- (some rows only give the example item they'll drop)
+		if not link and info and info.id and C_WeeklyRewards.GetExampleRewardItemHyperlinks then
+			local ok, l = pcall(C_WeeklyRewards.GetExampleRewardItemHyperlinks, info.id)
+			if ok and type(l) == "string" and l ~= "" then link = l end
 		end
 		if not a.varuzGA then
 			a.varuzGA = a:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 			a.varuzGA:SetPoint("BOTTOM", a, "BOTTOM", 0, 6)
+			a.varuzGA:SetWidth(math.max(120, (a:GetWidth() or 160) - 12))
+			a.varuzGA:SetMaxLines(1)
+			a.varuzGA:SetWordWrap(false)
+			-- hover: today's numbers and the fully upgraded ones, spelled out
+			local hit = CreateFrame("Frame", nil, a)
+			hit:SetAllPoints(a.varuzGA)
+			hit:EnableMouse(true)
+			hit:SetScript("OnEnter", function(self)
+				if not a.varuzNow then return end
+				GameTooltip:SetOwner(self, "ANCHOR_TOP")
+				GameTooltip:AddLine("GearAdvisor")
+				GameTooltip:AddLine("As it drops: " .. a.varuzNow, 1, 1, 1)
+				if a.varuzMaxed then
+					GameTooltip:AddLine("Fully upgraded: " .. a.varuzMaxed, 1, 1, 1)
+					GameTooltip:AddLine("Both it and your gear at the top of their upgrade tracks.", 0.7, 0.7, 0.7, true)
+				end
+				GameTooltip:Show()
+			end)
+			hit:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		end
-		local txt = link and gainText(link, true)
+		-- (an upgradable piece shows as both would be fully upgraded; the hover
+		-- spells out both)
+		local txt, _, now, maxed
+		if link then txt, _, now, maxed = gainText(link, true, tip) end
+		a.varuzNow, a.varuzMaxed = now, maxed
+		-- still nothing after the retries: say why rather than leave it blank
+		if link and not txt and tries >= 6 then txt = GREY .. GA.WhyNoGain(link, tip) .. "|r" end
 		a.varuzGA:SetText(txt or "")
 		a.varuzGA:SetShown(txt ~= nil)
+		if link and not txt then
+			missing = true
+			-- repaint the moment the game has this exact item (bonuses and all)
+			if Item and Item.CreateFromItemLink and not a.varuzWait and (a.varuzWaits or 0) < 3 then
+				a.varuzWaits = (a.varuzWaits or 0) + 1
+				local item = Item:CreateFromItemLink(link)
+				if item and not item:IsItemEmpty() then
+					a.varuzWait = true
+					item:ContinueOnItemLoad(function() a.varuzWait = nil; C_Timer.After(0.1, function() pcall(paintVault, 0) end) end)
+				end
+			end
+			local id = (link and tonumber(link:match("item:(%d+)"))) or reward.id
+			if id and C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+		end
 	end
+	if missing then vaultRetry(tries) end
 end
 EventUtil.ContinueOnAddOnLoaded("Blizzard_WeeklyRewards", function()
 	if not WeeklyRewardsFrame then return end
@@ -384,12 +527,12 @@ local function keyGainText(link)
 		if it and not it.usable then return GREY .. "not for you|r" end
 		return nil
 	end
-	local parts = {}
-	for _, mode in ipairs(GA.MODES) do
-		local e = g[mode]
-		if e then parts[#parts + 1] = (e.pct > 0.05 and GREEN or GREY) .. ("%+.1f%%|r %s"):format(e.pct, mode == "st" and "ST" or "AoE") end
-	end
-	return table.concat(parts, "  ") .. GOLD .. "  @+" .. key .. "|r"
+	-- fully upgraded against your gear fully upgraded, when it can be upgraded
+	local mg, rank
+	if GA.MaxedGains then mg, rank = GA.MaxedGains(L.AtKey and L.AtKey(it, key) or it) end
+	local maxed = pctParts(mg, true)
+	if maxed then return rank .. " " .. maxed .. GOLD .. "  @+" .. key .. "|r" end
+	return (pctParts(g, true) or "") .. GOLD .. "  @+" .. key .. "|r"
 end
 
 local function paintLootButton(frame, elementData, tries)

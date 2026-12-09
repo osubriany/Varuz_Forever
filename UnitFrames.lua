@@ -11,6 +11,7 @@
 -- /varuz resetframes  - back to default spots
 
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("UnitFrames") -- timed under /varuz perf deep
 local UF = {}
 ns.UnitFrames = UF
 

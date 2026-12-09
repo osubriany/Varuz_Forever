@@ -14,6 +14,7 @@
 -- Only Blizzard's own sell frame posts: nothing here posts or buys for you.
 
 local _, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("AuctionSell") -- timed under /varuz perf deep
 local isSecret, safe = ns.isSecret, ns.safe
 
 local W, ROW_H, PAD = 270, 24, 8

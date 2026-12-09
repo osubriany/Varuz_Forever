@@ -5,6 +5,7 @@
 -- Two sets are kept: single target (one-target raid bosses) and AoE
 -- (Mythic+, cleave and add bosses). An item either set wants is kept.
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("GearAdvisor Window") -- timed under /varuz perf deep
 local GA = ns.GearAdvisor
 local P = "|cff40c8f0Varuz Forever|r: "
 local FLAT = "Interface\\Buttons\\WHITE8X8"
@@ -50,6 +51,16 @@ local function addLine(tooltip)
 			tooltip:AddLine("GearAdvisor: keep, " .. why, 1, 0.82, 0.2, true)
 		elseif keep == false then
 			tooltip:AddLine("GearAdvisor: not needed by either set (worse than your spares for its slot)", 0.75, 0.75, 0.75, true)
+		elseif GA.PctParts then
+			-- not yours (a chat link, someone else's loot, a roll): what it would add,
+			-- as it drops and with it and your gear both fully upgraded
+			local g = GA.GainFor(link)
+			local now = g and GA.PctParts(g, true)
+			if now then tooltip:AddLine("GearAdvisor: " .. now .. "  |cff9aa1adas it drops|r", 1, 1, 1) end
+			local mg, rank
+			if GA.MaxedGains then mg, rank = GA.MaxedGains(it) end
+			local maxed = GA.PctParts(mg, true)
+			if maxed then tooltip:AddLine("GearAdvisor: " .. maxed .. "  |cff9aa1adboth at " .. rank .. "|r", 1, 1, 1) end
 		end
 	end
 	-- gems / enchants this piece should get (for the set on view)

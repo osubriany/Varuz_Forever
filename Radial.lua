@@ -17,6 +17,7 @@
 -- be drawn during a fight. The slots themselves only change out of combat.
 
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("Radial") -- timed under /varuz perf deep
 
 local P = ns.P or "|cffb059ffVaruz|r: "
 local MAX = 12
@@ -264,11 +265,25 @@ local function bandageWhere(itemID)
 	return bag .. " " .. slot, "bag " .. bag .. " slot " .. slot
 end
 
+-- A toy you own that isn't in your bags (a toy dragged from the Toy Box, a
+-- wormhole generator): it is used, and read, through the toy box.
+local function ownedToy(itemID)
+	if type(itemID) ~= "number" or not PlayerHasToy then return false end
+	local has = ns.safe(PlayerHasToy, itemID)
+	if has ~= true then return false end
+	local count = (C_Item and C_Item.GetItemCount) or GetItemCount
+	local n = count and ns.safe(count, itemID)
+	return not (type(n) == "number" and not ns.isSecret(n) and n > 0)
+end
+
 -- The secure action for a slot: button type and the value its attribute takes.
 local function actionOf(s)
 	if s.kind == "spell" then return "spell", s.name or spellName(s.id) or s.id end
 	if s.kind == "macro" then return "macro", s.name end
-	if s.kind == "item" then return "item", "item:" .. tostring(s.id) end
+	if s.kind == "item" then
+		if ownedToy(s.id) then return "toy", s.id end
+		return "item", "item:" .. tostring(s.id)
+	end
 	if s.kind == "hearth" then
 		if hearthPick then return "toy", hearthPick end
 		return "item", "item:" .. HEARTH_ITEM
@@ -518,9 +533,9 @@ local function stateOf(s)
 			local r = inRange and plain(ns.safe(inRange, spell, "target"))
 			if r == false or r == 0 then return "range" end
 		end
-	elseif item and s.kind == "hearth" and hearthPick then
+	elseif item and ((s.kind == "hearth" and hearthPick) or ownedToy(item)) then
 		-- a toy isn't in your bags, so the item check always says no: ask the toy box
-		local usable = C_ToyBox and C_ToyBox.IsToyUsable and plain(ns.safe(C_ToyBox.IsToyUsable, hearthPick))
+		local usable = C_ToyBox and C_ToyBox.IsToyUsable and plain(ns.safe(C_ToyBox.IsToyUsable, s.kind == "hearth" and hearthPick or item))
 		if usable == false then return "no" end
 	elseif item then
 		local isUsable = (C_Item and C_Item.IsUsableItem) or IsUsableItem
@@ -549,7 +564,7 @@ local function paintReady()
 			-- and a macro that uses one. 0 in red when you're out.
 			local item = itemOf(s)
 			local n
-			if item and not (s.kind == "hearth" and hearthPick) then
+			if item and not (s.kind == "hearth" and hearthPick) and not ownedToy(item) then
 				local count = (C_Item and C_Item.GetItemCount) or GetItemCount
 				n = count and plain(ns.safe(count, item))
 				if type(n) == "number" and n == 1 then

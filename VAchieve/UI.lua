@@ -2,6 +2,7 @@
 -- VAchieve UI
 -------------------------------------------------------------------------------
 local _, varuz = ...
+local CreateFrame, C_Timer = varuz.PerfScope("VAchieve UI") -- timed under /varuz perf deep
 varuz.VA = varuz.VA or {} -- VAchieve keeps its own table inside Varuz Forever
 local ns = varuz.VA
 
@@ -9,7 +10,7 @@ local UI = {}
 ns.UI = UI
 
 local floor, max, min, pi = math.floor, math.max, math.min, math.pi
-local W = 392
+local W = 340
 local MAXW = 520
 local PAD = 10
 local HEADER_H, STRIP_H, TABS_H, CARD_H = 36, 44, 28, 168
@@ -64,32 +65,94 @@ local function Tooltip(owner, title, lines)
     owner:HookScript("OnLeave", function() GameTooltip:Hide() end)
 end
 
--- Flat button. style: nil | "primary" | "ghost" | "danger"
+-- Flat button. style: nil | "primary" | "ghost" | "danger" | "outline"
+-- (ghost: icon-like header buttons; outline: a small but clearly clickable button)
 local function Button(parent, text, w, h, onClick, style)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(w, h or 22)
-    local base, hover, txt
+    local base, hover, txt, edge
     if style == "primary" then
         base, hover, txt = {0.16, 0.52, 0.66, 1}, {0.22, 0.64, 0.80, 1}, {1, 1, 1, 1}
     elseif style == "ghost" then
-        base, hover, txt = {0, 0, 0, 0}, {1, 1, 1, 0.08}, ns.C.dim
+        base, hover, txt = {0, 0, 0, 0}, {1, 1, 1, 0.10}, ns.C.dim
+    elseif style == "outline" then
+        base, hover, txt, edge = {1, 1, 1, 0.045}, {0.25, 0.78, 0.95, 0.16}, ns.C.text, {0.30, 0.34, 0.42, 1}
     elseif style == "danger" then
         base, hover, txt = {0.35, 0.12, 0.12, 1}, {0.50, 0.16, 0.16, 1}, {1, 0.85, 0.85, 1}
     else
         base, hover, txt = ns.C.panel2, {0.17, 0.19, 0.24, 1}, ns.C.text
     end
-    Skin(b, base, style ~= "ghost" and ns.C.border or nil)
+    Skin(b, base, style ~= "ghost" and (edge or ns.C.border) or nil)
     b.label = Font(b, 11, txt, nil, ns.FONT)
     b.label:SetPoint("CENTER", 0, 0)
     b.label:SetJustifyH("CENTER")
     b.label:SetText(text)
-    b:SetScript("OnEnter", function() color(b.zbg, hover) end)
-    b:SetScript("OnLeave", function() color(b.zbg, base) end)
-    b:SetScript("OnMouseDown", function() b.label:SetPoint("CENTER", 1, -1) end)
-    b:SetScript("OnMouseUp", function() b.label:SetPoint("CENTER", 0, 0) end)
+    local function edges(c) if b.zedges and style ~= "ghost" then for _, e in ipairs(b.zedges) do color(e, c) end end end
+    b:SetScript("OnEnter", function()
+        color(b.zbg, hover)
+        if style == "outline" then edges(ns.C.accent) end
+        if style == "ghost" then b.label:SetTextColor(1, 1, 1) end
+    end)
+    b:SetScript("OnLeave", function()
+        color(b.zbg, base)
+        if style == "outline" then edges(edge) end
+        if style == "ghost" then b.label:SetTextColor(txt[1], txt[2], txt[3]) end
+    end)
+    local function press(dx, dy)
+        b.label:SetPoint("CENTER", (b.labelX or 0) + dx, dy)
+        if b.icon then b.icon:SetPoint("RIGHT", b.label, "LEFT", -4, 0) end
+    end
+    b:SetScript("OnMouseDown", function() press(1, -1) end)
+    b:SetScript("OnMouseUp", function() press(0, 0) end)
     b:SetScript("OnClick", onClick)
     b.SetLabel = function(self, t) self.label:SetText(t) end
     b.SetStyleColors = function(self, nb, nh) base, hover = nb, nh; color(self.zbg, base) end
+    -- small leading icon; the label shifts right so the pair stays centered
+    b.SetIcon = function(self, file, size)
+        if not self.icon then self.icon = self:CreateTexture(nil, "ARTWORK") end
+        size = size or 12
+        self.icon:SetTexture(file)
+        self.icon:SetSize(size, size)
+        self.icon:SetPoint("RIGHT", self.label, "LEFT", -4, 0)
+        self.labelX = (size + 4) / 2
+        self.label:SetPoint("CENTER", self.labelX, 0)
+    end
+    return b
+end
+
+-- On/off pill: a little switch plus a label, so it reads as something you flip
+local function Toggle(parent, text, h, get, onClick)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetHeight(h or 18)
+    Skin(b, {1, 1, 1, 0.045}, {0.30, 0.34, 0.42, 1})
+    local track = b:CreateTexture(nil, "ARTWORK")
+    track:SetSize(20, 10)
+    track:SetPoint("LEFT", 6, 0)
+    local knob = b:CreateTexture(nil, "OVERLAY")
+    knob:SetSize(8, 8)
+    b.label = Font(b, 11, ns.C.text, nil, ns.FONT_NARROW)
+    b.label:SetPoint("LEFT", track, "RIGHT", 6, 0)
+    b.label:SetText(text)
+    function b:Sync()
+        local on = get() and true or false
+        knob:ClearAllPoints()
+        if on then
+            color(track, ns.C.green, 0.85)
+            color(knob, {1, 1, 1, 1})
+            knob:SetPoint("RIGHT", track, "RIGHT", -1, 0)
+            b.label:SetTextColor(ns.C.green[1], ns.C.green[2], ns.C.green[3])
+        else
+            color(track, {1, 1, 1, 0.14})
+            color(knob, ns.C.dim)
+            knob:SetPoint("LEFT", track, "LEFT", 1, 0)
+            local c = ns.C.dim
+            b.label:SetTextColor(c[1], c[2], c[3])
+        end
+        b:SetWidth(6 + 20 + 6 + b.label:GetStringWidth() + 8)
+    end
+    b:SetScript("OnEnter", function() color(b.zbg, {0.25, 0.78, 0.95, 0.16}); for _, e in ipairs(b.zedges) do color(e, ns.C.accent) end end)
+    b:SetScript("OnLeave", function() color(b.zbg, {1, 1, 1, 0.045}); for _, e in ipairs(b.zedges) do color(e, {0.30, 0.34, 0.42, 1}) end end)
+    b:SetScript("OnClick", function(self) onClick(); self:Sync() end)
     return b
 end
 
@@ -279,8 +342,15 @@ local function TaskMenu(owner, t)
             root:CreateButton("Un-mark (not done)", function() ns:Unmark(t) end)
         end
         local id = ns:ResolveAch(t.ach)
+        if id and state ~= "done" and ns.Extras then
+            root:CreateButton("|cff40c8f0Route this achievement only|r", function() ns.Extras:RouteAchievement(id) end)
+        end
         if id and OpenAchievementFrameToAchievement then
             root:CreateButton("Open achievement", function() OpenAchievementFrameToAchievement(id) end)
+        end
+        if ns.Abundance and ((id and ns.Abundance:Covers(id)) or t.id:find("^ab_") or t.id == "za_loaknit" or t.id == "za_crypts"
+            or t.id == "ha_grotto" or t.id == "vs_voidburrow") then
+            root:CreateButton("Abundance planner", function() ns.Abundance:Open() end)
         end
     end)
 end
@@ -290,6 +360,9 @@ local function TaskTooltip(owner, t, node)
     local k = ns.KIND[t.kind]
     GameTooltip:AddLine(t.name, 1, 1, 1)
     if k then GameTooltip:AddLine(k.label, k.color[1], k.color[2], k.color[3]) end
+    if t.kind == "achv" and not node then
+        GameTooltip:AddLine("Click: route just this achievement. Right-click: more.", 0.25, 0.78, 0.94)
+    end
     local s = ns:Sub(t)
     local p = t.pts and t.pts[s]
     GameTooltip:AddLine(p and p[4] or t.tldr, C.gold[1], C.gold[2], C.gold[3], true)
@@ -359,7 +432,13 @@ function UI:Create()
     local db = ns.db.ui
     local f = CreateFrame("Frame", "VAchieveFrame", UIParent)
     self.frame = f
-    f:SetSize(math.max(W, math.min(MAXW, db.w or W)), db.h or 560)
+    -- once: windows saved at the old, larger default size take the new one
+    if not db.size2 then
+        db.size2 = true
+        if (db.w or W) <= 392 then db.w = nil end
+        if (db.h or 0) >= 560 then db.h = 480 end
+    end
+    f:SetSize(math.max(W, math.min(MAXW, db.w or W)), db.h or 480)
     f:SetFrameStrata("MEDIUM")
     f:SetToplevel(true)
     f:SetMovable(true)
@@ -383,7 +462,6 @@ function UI:Create()
     self:CreateTabs()
     self:CreateRouteTab()
     self:CreateOngoingTab()
-    self:CreateChecklistTab()
     self:CreateOptionsTab()
 
     -- resize grip
@@ -438,9 +516,11 @@ function UI:CreateHeader()
     icon:SetTexture("Interface\\Icons\\Achievement_General")
     icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 
+    self.headerIcon = icon
     local title = Font(h, 15, C.text, nil, ns.FONT)
     title:SetPoint("LEFT", icon, "RIGHT", 8, 0)
     title:SetText("|cff40c8f0V|rAchieve")
+    self.headerTitle = title
 
     -- scope selector
     local scope = CreateFrame("Button", nil, h)
@@ -482,6 +562,12 @@ function UI:CreateHeader()
     at:SetSize(13, 13)
     at:SetPoint("CENTER")
     arrowBtn.tex = at
+    local ahl = arrowBtn:CreateTexture(nil, "BACKGROUND")
+    ahl:SetAllPoints()
+    ahl:SetColorTexture(1, 1, 1, 0.10)
+    ahl:Hide()
+    arrowBtn:SetScript("OnEnter", function() ahl:Show() end)
+    arrowBtn:SetScript("OnLeave", function() ahl:Hide() end)
     arrowBtn:SetScript("OnClick", function() ns.Arrow:Toggle(); UI:Refresh() end)
     Tooltip(arrowBtn, "Toggle waypoint arrow", "/va arrow")
     self.arrowBtn = arrowBtn
@@ -543,14 +629,15 @@ function UI:CreateStrip()
     sub2:SetPoint("TOPRIGHT", bar, "BOTTOMRIGHT", 0, -3)
     sub2:SetJustifyH("RIGHT")
     self.stripSub2 = sub2
+    sub:SetPoint("RIGHT", sub2, "LEFT", -8, 0)
+    stop:SetPoint("RIGHT", stat, "LEFT", -8, 0)
 end
 
 local TABS = {
     {key = "route", label = "Route"},
     {key = "week", label = "Week"},
     {key = "ongoing", label = "Ongoing"},
-    {key = "checklist", label = "Missing"},
-    {key = "progress", label = "Progress"},
+    {key = "plan", label = "Plan"},
     {key = "options", label = "Options"},
 }
 
@@ -579,9 +666,13 @@ function UI:CreateTabs()
         color(b.under, C.accent)
         b.count = Font(b, 10, C.faint, nil, ns.FONT_NARROW)
         b.count:SetPoint("LEFT", b.label, "RIGHT", 4, 0)
+        b.hover = b:CreateTexture(nil, "BACKGROUND")
+        b.hover:SetPoint("TOPLEFT", 1, -3); b.hover:SetPoint("BOTTOMRIGHT", -1, 2)
+        b.hover:SetColorTexture(1, 1, 1, 0.05)
+        b.hover:Hide()
         b:SetScript("OnClick", function() UI:SelectTab(tab.key) end)
-        b:SetScript("OnEnter", function() if UI.tab ~= tab.key then b.label:SetTextColor(1, 1, 1) end end)
-        b:SetScript("OnLeave", function() if UI.tab ~= tab.key then b.label:SetTextColor(C.dim[1], C.dim[2], C.dim[3]) end end)
+        b:SetScript("OnEnter", function() b.hover:Show(); if UI.tab ~= tab.key then b.label:SetTextColor(1, 1, 1) end end)
+        b:SetScript("OnLeave", function() b.hover:Hide(); if UI.tab ~= tab.key then b.label:SetTextColor(C.dim[1], C.dim[2], C.dim[3]) end end)
         self.tabs[tab.key] = b
         b.index = i
 
@@ -591,20 +682,36 @@ function UI:CreateTabs()
         page:Hide()
         self.pages[tab.key] = page
     end
+    self:LayoutTabs()
 end
 
--- tabs share the window width evenly (the window can be resized wider)
+-- each tab is as wide as its label (and badge) needs, and the spare width is
+-- shared out evenly, so a long count never runs into the next tab's name
 function UI:LayoutTabs()
     if not self.tabs then return end
-    local tw = (self.frame:GetWidth() - 2) / #TABS
-    for _, b in pairs(self.tabs) do
-        b:SetWidth(tw)
+    local total = self.frame:GetWidth() - 2
+    local nat, sum = {}, 0
+    for i, tab in ipairs(TABS) do
+        local b = self.tabs[tab.key]
+        local cw = b.count:GetText() and b.count:GetText() ~= "" and (b.count:GetStringWidth() + 4) or 0
+        b.label:SetPoint("CENTER", -cw / 2, 1)
+        nat[i] = b.label:GetStringWidth() + cw + 12
+        sum = sum + nat[i]
+    end
+    local extra = (total - sum) / #TABS
+    local x = 0
+    for i, tab in ipairs(TABS) do
+        local b = self.tabs[tab.key]
+        local w = max(1, nat[i] + extra)
+        b:SetWidth(w)
         b:ClearAllPoints()
-        b:SetPoint("LEFT", self.tabBar, "LEFT", (b.index - 1) * tw, 0)
+        b:SetPoint("LEFT", self.tabBar, "LEFT", x, 0)
+        x = x + w
     end
 end
 
 function UI:SelectTab(key)
+    if not self.pages[key] then key = "route" end
     self.tab = key
     ns.db.ui.tab = key
     for k, b in pairs(self.tabs) do
@@ -613,25 +720,35 @@ function UI:SelectTab(key)
         if on then b.label:SetTextColor(1, 1, 1) else b.label:SetTextColor(C.dim[1], C.dim[2], C.dim[3]) end
         self.pages[k]:SetShown(on)
     end
-    if key == "checklist" then self:BuildChecklist() end
     if ns.Extras and ns.Extras.OnTab then ns.Extras:OnTab(key) end
     self:Refresh()
 end
 
+-- the mini card: compact mode, or (Shrink in combat) while you fight
+function UI:IsMini()
+    return ns.db.ui.compact or self.combatMini
+end
+
 function UI:ApplyCompact()
     local f = self.frame
-    local compact = ns.db.ui.compact
-    self.compactBtn:SetLabel(compact and "+" or "-")
+    local compact = self:IsMini()
+    self.compactBtn:SetLabel(ns.db.ui.compact and "+" or "-")
+    -- slim header: no title or scope, just the buttons
+    self.header:SetHeight(compact and 26 or HEADER_H)
+    self.headerTitle:SetShown(not compact)
+    self.scopeBtn:SetShown(not compact)
+    self.headerIcon:SetSize(compact and 16 or 20, compact and 16 or 20)
+    if self.card.lastKey then self.card.lastKey = nil end
     if compact then
         self.tabBar:Hide()
         for _, p in pairs(self.pages) do p:Hide() end
         self.strip:Hide()
         self.card:SetParent(f)
         self.card:ClearAllPoints()
-        self.card:SetPoint("TOPLEFT", PAD, -(HEADER_H + 8))
-        self.card:SetPoint("TOPRIGHT", -PAD, -(HEADER_H + 8))
+        self.card:SetPoint("TOPLEFT", 6, -(26 + 4))
+        self.card:SetPoint("TOPRIGHT", -6, -(26 + 4))
         self.card:Show()
-        self:FitCompact()
+        self:UpdateCard()
         self.grip:Hide()
     else
         self.tabBar:Show()
@@ -641,7 +758,8 @@ function UI:ApplyCompact()
         self.card:SetPoint("TOPLEFT", PAD, -PAD)
         self.card:SetPoint("TOPRIGHT", -PAD, -PAD)
         if f.SetResizeBounds then f:SetResizeBounds(W, 360, MAXW, 1100) end
-        f:SetHeight(ns.db.ui.h or 560)
+        f:SetHeight(ns.db.ui.h or 480)
+        self:UpdateCard()
         self.grip:Show()
         self:SelectTab(self.tab or "route")
     end
@@ -649,9 +767,9 @@ end
 
 -- compact mode: window hugs the card
 function UI:FitCompact()
-    if not ns.db.ui.compact then return end
+    if not self:IsMini() then return end
     local f = self.frame
-    local h = HEADER_H + self.card:GetHeight() + 18
+    local h = 26 + 4 + self.card:GetHeight() + 6
     if f.SetResizeBounds then f:SetResizeBounds(W, h, MAXW, h) end
     f:SetHeight(h)
 end
@@ -705,8 +823,14 @@ function UI:CreateRouteTab()
     card.tldr:SetMaxLines(3)
     card.tldr:SetSpacing(2)
 
+    -- the achievement this step counts toward
+    card.ach = Font(card, 11, C.gold, nil, ns.FONT_NARROW)
+    card.ach:SetPoint("TOPLEFT", card.tldr, "BOTTOMLEFT", 0, -5)
+    card.ach:SetPoint("RIGHT", card, "RIGHT", -12, 0)
+    card.ach:SetWordWrap(false)
+
     card.detail = Font(card, 11, C.dim)
-    card.detail:SetPoint("TOPLEFT", card.tldr, "BOTTOMLEFT", 0, -5)
+    card.detail:SetPoint("TOPLEFT", card.ach, "BOTTOMLEFT", 0, -5)
     card.detail:SetPoint("RIGHT", card, "RIGHT", -12, 0)
     card.detail:SetWordWrap(true)
     card.detail:SetMaxLines(2)
@@ -745,31 +869,45 @@ function UI:CreateRouteTab()
     card.mini:SetSize(18, 18)
     card.mini:SetPoint("LEFT", 10, 0)
 
+    -- the mini arrow turns with you every frame (the rest of the card updates 4x a second)
+    local spin = 0
+    bottom:SetScript("OnUpdate", function(_, el)
+        spin = spin + el
+        if spin < 0.03 then return end
+        spin = 0
+        if not card.mini:IsShown() then return end
+        local t, p = ns:Current()
+        local ppos, tpos = t and ns:PlayerPos(), t and ns:PointPos(p)
+        local facing = ppos and tpos and ns.PlayerFacing()
+        if facing then card.mini:SetRotation(ns.Bearing(ppos, tpos) - facing) end
+    end)
+
     card.dist = Font(bottom, 13, C.gold)
     card.dist:SetPoint("LEFT", card.mini, "RIGHT", 7, 0)
 
-    card.done = Button(bottom, "Done", 52, 22, function()
+    card.done = Button(bottom, "Done", 48, 22, function()
         local t = ns:Current(); if t then ns:MarkDone(t) end
     end, "primary")
     card.done:SetPoint("RIGHT", -6, 0)
     Tooltip(card.done, "Mark this step done", "Most steps complete automatically when the game records them.")
 
-    card.skip = Button(bottom, "Skip", 44, 22, function()
+    card.skip = Button(bottom, "Skip", 40, 22, function()
         local t = ns:Current(); if t then ns:Skip(t) end
     end)
     card.skip:SetPoint("RIGHT", card.done, "LEFT", -4, 0)
     Tooltip(card.skip, "Skip for now", function() return "Hidden for " .. ns.db.opts.snooze .. " minutes (rares come back early if spotted)." end)
 
-    card.next = Button(bottom, "Next", 44, 22, function()
+    card.next = Button(bottom, ">", 24, 22, function()
         local t = ns:Current(); if t then ns:Advance(t, 1, true) end
     end)
     card.next:SetPoint("RIGHT", card.skip, "LEFT", -4, 0)
     Tooltip(card.next, "Next sub-step", "Use this if a sub-step didn't advance by itself.")
 
-    card.back = Button(bottom, "Back", 44, 22, function()
+    card.back = Button(bottom, "<", 24, 22, function()
         local t = ns:Current(); if t then ns:Advance(t, -1) end
     end)
     card.back:SetPoint("RIGHT", card.next, "LEFT", -4, 0)
+    Tooltip(card.back, "Previous sub-step")
 
     card:EnableMouse(true)
     card:SetScript("OnMouseUp", function(_, btn)
@@ -804,18 +942,26 @@ function UI:CreateRouteTab()
     hl:SetPoint("LEFT", 2, 0)
     hl:SetText("UP NEXT")
     self.nextLabel = hl
-    local replan = Button(hdr, "Re-plan", 62, 18, function() ns:ClearSolo(); ns:InvalidateState(); ns:RequestSolve() end, "ghost")
+    local replan = Button(hdr, "Re-plan", 70, 18, function() ns:ClearSolo(); ns:InvalidateState(); ns:RequestSolve() end, "outline")
     replan:SetPoint("RIGHT", 0, 0)
     replan.label:SetFont(ns.FONT_NARROW, 11, "")
-    Tooltip(replan, "Re-optimize now", "The route re-plans itself whenever you move ~120 yd, finish/skip a step, or every 30s. While the route holds one achievement only (Alt-click in the achievement window), this brings your full route back.")
+    replan:SetIcon("Interface\\Buttons\\UI-RefreshButton", 11)
+    Tooltip(replan, "Re-plan now", function()
+        local s = "The route re-plans itself whenever you move ~120 yd, finish or skip a step, or every 30s."
+        if ns.cdb and ns.cdb.solo then s = s .. "\n\n|cff40c8f0The route holds one achievement only right now. This brings your full route back.|r" end
+        return s
+    end)
+    self.replanBtn = replan
     local planned = Font(hdr, 10, C.faint, nil, ns.FONT_NARROW)
-    planned:SetPoint("RIGHT", replan, "LEFT", -4, 0)
+    planned:SetPoint("RIGHT", replan, "LEFT", -6, 0)
     -- Completionist: quests in your log and world quests that are up join the route
-    local comp = Button(hdr, "Completionist: off", 116, 18, function() if ns.Completionist then ns.Completionist:Toggle() end end, "ghost")
+    local comp = Toggle(hdr, "Completionist", 18, function() return ns.Completionist and ns.Completionist:On() end,
+        function() if ns.Completionist then ns.Completionist:Toggle() end end)
     comp:SetPoint("LEFT", hl, "RIGHT", 8, 0)
-    comp.label:SetFont(ns.FONT_NARROW, 11, "")
-    Tooltip(comp, "Completionist", "On: every quest in your log with a map location, and every world quest that is up in these zones, joins the route. The optimizer weaves them in with the achievement steps.")
+    Tooltip(comp, function() return "Completionist: " .. ((ns.Completionist and ns.Completionist:On()) and "|cff5ce680on|r" or "off") end,
+        "Click to switch. On: every quest in your log with a map location, and every world quest that is up in these zones, joins the route. The optimizer weaves them in with the achievement steps.")
     self.compBtn = comp
+    comp:Sync()
     planned:SetJustifyH("RIGHT")
     self.plannedLabel = planned
 
@@ -995,6 +1141,20 @@ function UI:UpdateCard()
     card.name:SetText(nameLine)
 
     card.tldr:SetText(p[4] or t.tldr)
+    -- For: <achievement>  cur/tot (storyline steps carry theirs as soloAch)
+    local achLine
+    do
+        -- (a step pulled in for a one-achievement route: that achievement)
+        local ref = t.ach or t.soloAch or t.alsoFor or (ns.cdb and ns.cdb.solo)
+        -- (not "ref and ns:AchProgress(ref)": an and-expression keeps only the first value)
+        local cur, tot, _, aname
+        if ref then cur, tot, _, aname = ns:AchProgress(ref) end
+        if aname then
+            achLine = (tot and tot > 1) and string.format("For: %s  |cff9aa1ad%d/%d|r", aname, cur or 0, tot) or ("For: " .. aname)
+        end
+    end
+    card.ach:SetText(achLine or "")
+    card.ach:SetShown(achLine ~= nil)
     local detail
     if multi then
         local nextP = t.pts[s + 1]
@@ -1002,10 +1162,7 @@ function UI:UpdateCard()
     else
         detail = t.note
     end
-    if not detail then
-        local cur, tot, _, aname = ns:AchProgress(t.ach)
-        if aname then detail = string.format("%s  %d/%d", aname, cur or 0, tot or 0) end
-    end
+
     card.detail:SetText(detail or "")
     local reason = ns.routeMeta and ns.routeMeta.reason
     card.reason:SetText(reason and ("Why this step: " .. reason) or "")
@@ -1029,13 +1186,39 @@ function UI:UpdateCard()
     end
     card.back:SetShown(multi and s > 1)
     card.next:SetShown(multi)
+    -- the distance stops short of whichever buttons show
+    card.dist:SetPoint("RIGHT", multi and (s > 1 and card.back or card.next) or card.skip, "LEFT", -6, 0)
 
+    -- mini: the instruction moves up beside the icon; name, detail and reason go
+    local mini = self:IsMini()
+    card.name:SetShown(not mini)
+    card.detail:SetShown(not mini)
+    card.reason:SetShown(not mini)
+    card.detail:ClearAllPoints()
+    card.detail:SetPoint("TOPLEFT", achLine and card.ach or card.tldr, "BOTTOMLEFT", 0, -5)
+    card.detail:SetPoint("RIGHT", card, "RIGHT", -12, 0)
+    card.ach:SetFont(ns.FONT_NARROW, mini and 10 or 11, "")
+    card.tldr:ClearAllPoints()
+    card.tldr:SetPoint("RIGHT", card, "RIGHT", -12, 0)
+    if mini then
+        card.tldr:SetPoint("TOPLEFT", card.now, "BOTTOMLEFT", 0, -3)
+        card.tldr:SetFont(ns.FONT, 13, "")
+    else
+        card.tldr:SetPoint("TOPLEFT", card.icon, "BOTTOMLEFT", 0, -9)
+        card.tldr:SetFont(ns.FONT, 15, "")
+    end
     -- size the card to its text so long instructions never collide with the buttons
-    local h = 10 + 30 + 9 + card.tldr:GetStringHeight()
-    if detail and detail ~= "" then h = h + 5 + card.detail:GetStringHeight() end
-    if reason then h = h + 5 + card.reason:GetStringHeight() end
-    h = h + (multi and 16 or 8) + 34
-    card:SetHeight(max(132, floor(h + 0.5)))
+    local h
+    if mini then
+        h = 10 + max(30, 13 + card.tldr:GetStringHeight() + (achLine and 3 + card.ach:GetStringHeight() or 0)) + (multi and 16 or 8) + 34
+    else
+        h = 10 + 30 + 9 + card.tldr:GetStringHeight()
+        if achLine then h = h + 5 + card.ach:GetStringHeight() end
+        if detail and detail ~= "" then h = h + 5 + card.detail:GetStringHeight() end
+        if reason then h = h + 5 + card.reason:GetStringHeight() end
+        h = h + (multi and 16 or 8) + 34
+    end
+    card:SetHeight(max(mini and 80 or 132, floor(h + 0.5)))
     self:FitCompact()
     self:TickCard()
 end
@@ -1050,7 +1233,8 @@ function UI:TickCard()
     local d = ppos and tpos and ns.Dist(ppos, tpos)
     if not d then
         card.mini:Hide()
-        card.dist:SetText(ppos and tpos and "|cff9aa1adOther zone / continent|r" or "|cff9aa1adNo position|r")
+        local where = ppos and tpos and p and ns.WhereText(p[1])
+        card.dist:SetText(where and ("|cff9aa1adGo to|r " .. where) or ppos and tpos and "|cff9aa1adOther zone / continent|r" or "|cff9aa1adNo position|r")
         return
     end
     local arrived = d <= ns.db.opts.arrive
@@ -1129,15 +1313,22 @@ function UI:CreateOngoingTab()
         r.state = Font(r, 10, C.dim, nil, ns.FONT_NARROW)
         r.state:SetPoint("TOPRIGHT", -6, -6)
         r.state:SetJustifyH("RIGHT")
-        r.b1 = Button(r, "Route", 48, 18, function() if r.task then ns:ToggleInclude(r.task) end end)
+        r.b1 = Button(r, "Route", 48, 18, function() if r.task then ns:ToggleInclude(r.task) end end, "outline")
         r.b1:SetPoint("BOTTOMRIGHT", -6, 7)
         r.b1.label:SetFont(ns.FONT_NARROW, 11, "")
-        r.b2 = Button(r, "Up!", 40, 18, function() if r.task then ns:ActivateFor(r.task, 20) end end)
+        r.b2 = Button(r, "Up!", 40, 18, function() if r.task then ns:ActivateFor(r.task, 20) end end, "outline")
         r.b2:SetPoint("RIGHT", r.b1, "LEFT", -4, 0)
         r.b2.label:SetFont(ns.FONT_NARROW, 11, "")
         r:SetScript("OnEnter", function(self) if self.task then TaskTooltip(self, self.task) end end)
         r:SetScript("OnLeave", function() GameTooltip:Hide() end)
-        r:SetScript("OnClick", function(self) if self.task then TaskMenu(self, self.task) end end)
+        -- a whole achievement (no steps of its own): left-click routes it, right-click the menu
+        r:SetScript("OnClick", function(self, button)
+            local t = self.task
+            if not t then return end
+            local id = t.kind == "achv" and ns:ResolveAch(t.ach)
+            if id and button == "LeftButton" and ns.Extras then ns.Extras:RouteAchievement(id) return end
+            TaskMenu(self, t)
+        end)
         return r
     end, function(r, item)
         if item.header then
@@ -1237,191 +1428,6 @@ function UI:OngoingData()
 end
 
 -------------------------------------------------------------------------------
--- Checklist tab: every missing achievement by category (live scan)
--------------------------------------------------------------------------------
-local SKIP_CATS = {[81] = true, [15234] = true} -- Feats of Strength, Legacy
-
-function UI:CreateChecklistTab()
-    local page = self.pages.checklist
-    local search = CreateFrame("EditBox", nil, page)
-    search:SetHeight(24)
-    search:SetPoint("TOPLEFT", PAD, -PAD)
-    search:SetPoint("TOPRIGHT", -PAD, -PAD)
-    search:SetAutoFocus(false)
-    search:SetFont(ns.FONT, 12, "")
-    search:SetTextColor(1, 1, 1)
-    search:SetTextInsets(8, 8, 0, 0)
-    Skin(search, C.panel2, C.border)
-    local ph = Font(search, 12, C.faint)
-    ph:SetPoint("LEFT", 8, 0)
-    ph:SetText("Search missing achievements...")
-    search:SetScript("OnEscapePressed", function(s) s:ClearFocus() end)
-    search:SetScript("OnEnterPressed", function(s) s:ClearFocus() end)
-    search:SetScript("OnTextChanged", function(s)
-        ph:SetShown(s:GetText() == "")
-        UI.checkFilter = s:GetText():lower()
-        UI:FillChecklist()
-    end)
-    self.search = search
-
-    local status = Font(page, 10, C.faint, nil, ns.FONT_NARROW)
-    status:SetPoint("TOPLEFT", search, "BOTTOMLEFT", 2, -5)
-    self.checkStatus = status
-
-    local list = VirtualList(page, 22, function(parent)
-        local r = CreateFrame("Button", nil, parent)
-        r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        r.hl = r:CreateTexture(nil, "BACKGROUND")
-        r.hl:SetAllPoints()
-        r.hl:SetColorTexture(1, 1, 1, 0.05)
-        r.hl:Hide()
-        r.text = Font(r, 12, C.text)
-        r.text:SetPoint("LEFT", 6, 0)
-        r.text:SetPoint("RIGHT", -60, 0)
-        r.count = Font(r, 11, C.gold, nil, ns.FONT_NARROW)
-        r.count:SetPoint("RIGHT", -6, 0)
-        r.count:SetJustifyH("RIGHT")
-        r:SetScript("OnEnter", function(self)
-            self.hl:Show()
-            if self.item and self.item.id then
-                local link = GetAchievementLink(self.item.id)
-                if link then
-                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                    GameTooltip:SetHyperlink(link)
-                    GameTooltip:AddLine(" ")
-                    GameTooltip:AddLine("Click: open   Shift-click: track", 0.45, 0.48, 0.55)
-                    GameTooltip:Show()
-                end
-            end
-        end)
-        r:SetScript("OnLeave", function(self) self.hl:Hide(); GameTooltip:Hide() end)
-        r:SetScript("OnClick", function(self)
-            local it = self.item
-            if not it then return end
-            if it.cat then
-                UI.checkOpen[it.cat] = not UI.checkOpen[it.cat]
-                UI:FillChecklist(true)
-            elseif it.id then
-                if IsShiftKeyDown() then
-                    if C_ContentTracking and C_ContentTracking.StartTracking and Enum.ContentTrackingType then
-                        pcall(C_ContentTracking.StartTracking, Enum.ContentTrackingType.Achievement, it.id)
-                    elseif AddTrackedAchievement then
-                        AddTrackedAchievement(it.id)
-                    end
-                elseif OpenAchievementFrameToAchievement then
-                    OpenAchievementFrameToAchievement(it.id)
-                end
-            end
-        end)
-        return r
-    end, function(r, it)
-        r.item = it
-        if it.cat then
-            local open = UI.checkOpen[it.cat] or (UI.checkFilter and UI.checkFilter ~= "")
-            r.text:SetFont(ns.FONT, 12, "")
-            r.text:SetText((open and "|cff40c8f0- |r" or "|cff40c8f0+ |r") .. it.name)
-            r.text:SetTextColor(1, 1, 1)
-            r.count:SetText(it.missing)
-        else
-            r.text:SetFont(ns.FONT_NARROW, 12, "")
-            r.text:SetText("     " .. it.name .. (it.sub and ("  |cff5f6672" .. it.sub .. "|r") or ""))
-            r.text:SetTextColor(C.dim[1], C.dim[2], C.dim[3])
-            r.count:SetText(it.points and it.points > 0 and ("|cff9aa1ad" .. it.points .. "|r") or "")
-        end
-    end)
-    list:SetPoint("TOPLEFT", status, "BOTTOMLEFT", -2, -6)
-    list:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -PAD + 4, PAD)
-    self.checkList = list
-    self.checkOpen = {}
-end
-
-function UI:BuildChecklist()
-    if self.checkData or self.checkBuilding then return end
-    self.checkBuilding = true
-    self.checkStatus:SetText("Scanning your achievements...")
-    local cats = GetCategoryList() or {}
-    local tops, topOrder = {}, {}
-    local function topOf(cat)
-        local guard, c = 0, cat
-        while guard < 6 do
-            local _, parent = GetCategoryInfo(c)
-            if not parent or parent == -1 then return c end
-            c = parent
-            guard = guard + 1
-        end
-        return c
-    end
-    local co = coroutine.create(function()
-        local n = 0
-        for _, cat in ipairs(cats) do
-            local top = topOf(cat)
-            if not SKIP_CATS[top] and not SKIP_CATS[cat] then
-                local tname = GetCategoryInfo(top)
-                local cname = GetCategoryInfo(cat)
-                local bucket = tops[top]
-                if not bucket then
-                    bucket = {cat = top, name = tname or "?", missing = 0, items = {}}
-                    tops[top] = bucket
-                    topOrder[#topOrder + 1] = bucket
-                end
-                local num = GetCategoryNumAchievements(cat, true) or 0
-                for i = 1, num do
-                    local id, name, points, completed, _, _, _, _, flags, _, _, isGuild = GetAchievementInfo(cat, i)
-                    if id and not completed and not isGuild then
-                        bucket.missing = bucket.missing + 1
-                        bucket.items[#bucket.items + 1] = {id = id, name = name, points = points,
-                            sub = (cat ~= top) and cname or nil, lname = name:lower()}
-                    end
-                end
-                n = n + 1
-                if n % 12 == 0 then coroutine.yield() end
-            end
-        end
-        table.sort(topOrder, function(a, b) return a.missing > b.missing end)
-        for _, b in ipairs(topOrder) do
-            table.sort(b.items, function(x, y) return x.name < y.name end)
-        end
-    end)
-    local ticker
-    ticker = C_Timer.NewTicker(0.02, function()
-        local ok, err = coroutine.resume(co)
-        if not ok then ticker:Cancel(); UI.checkBuilding = nil; geterrorhandler()(err); return end
-        if coroutine.status(co) == "dead" then
-            ticker:Cancel()
-            UI.checkData = topOrder
-            UI.checkBuilding = nil
-            UI:FillChecklist()
-        end
-    end)
-end
-
-function UI:FillChecklist(keep)
-    if not self.checkData then return end
-    local filter = self.checkFilter
-    local rows, total = {}, 0
-    for _, b in ipairs(self.checkData) do
-        total = total + b.missing
-        if filter and filter ~= "" then
-            local hits = {}
-            for _, it in ipairs(b.items) do
-                if it.lname:find(filter, 1, true) then hits[#hits + 1] = it end
-            end
-            if #hits > 0 then
-                rows[#rows + 1] = {cat = b.cat, name = b.name, missing = #hits}
-                for _, it in ipairs(hits) do rows[#rows + 1] = it end
-            end
-        else
-            rows[#rows + 1] = b
-            if self.checkOpen[b.cat] then
-                for _, it in ipairs(b.items) do rows[#rows + 1] = it end
-            end
-        end
-    end
-    self.checkStatus:SetText(string.format("%d missing (Feats of Strength and Legacy excluded). Click a category to expand.", total))
-    self.checkList:SetData(rows, keep)
-end
-
--------------------------------------------------------------------------------
 -- Options tab
 -------------------------------------------------------------------------------
 function UI:CreateOptionsTab()
@@ -1491,6 +1497,10 @@ function UI:CreateOptionsTab()
         function(v) o.hysteresis = v; replan() end, "Keeps the current target unless a re-plan saves at least 15s or 4%."))
     place(Checkbox(page, "Completionist: route my quests and world quests too", function() return o.completionist end,
         function(v) if ns.Completionist then ns.Completionist:Set(v) end end, "Quests in your log (objectives, then the turn-in) and world quests that are up join the route alongside the achievement steps."))
+    place(Checkbox(page, "Shrink to the mini card in combat", function() return ns.db.ui.combatMini end,
+        function(v) ns.db.ui.combatMini = v end, "While you're in combat the window shows only the current step (like compact mode) and fades a little, then comes back after the fight."))
+    place(Checkbox(page, "Auto pick up and hand in route quests", function() return o.autoQuest end,
+        function(v) o.autoQuest = v end, "A quest that is a step on your route is accepted, and handed in once done, as soon as you talk to its quest-giver. Hold Shift to do it by hand. A turn-in with a choice of rewards waits for you to pick."))
     place(Checkbox(page, "Lock order (only drop finished steps)", function() return o.lock end,
         function(v) o.lock = v; replan() end, "Turns off re-ordering. New steps are still slotted in cheaply."))
     place(Slider(page, "Planning travel speed", 10, 60, 1, function() return o.speed end,
@@ -1552,10 +1562,15 @@ function UI:DoRefresh()
 
     -- header
     self.scopeBtn.label:SetText(ns:ScopeLabel())
-    self.scopeBtn:SetWidth(self.scopeBtn.label:GetStringWidth() + 30)
-    if self.compBtn then
-        local on = ns.Completionist and ns.Completionist:On()
-        self.compBtn:SetLabel(on and "|cff5ce680Completionist: on|r" or "Completionist: off")
+    local room = max(80, f:GetWidth() - 2 * PAD - 20 - 8 - self.headerTitle:GetStringWidth() - 10 - 76)
+    self.scopeBtn.label:SetWidth(min(self.scopeBtn.label:GetStringWidth() + 1, room - 30))
+    self.scopeBtn:SetWidth(min(self.scopeBtn.label:GetStringWidth() + 30, room))
+    if self.compBtn then self.compBtn:Sync() end
+    if self.replanBtn then
+        -- one achievement only: the button is the way back, so say so
+        local solo = ns.cdb and ns.cdb.solo
+        self.replanBtn:SetLabel(solo and "|cff40c8f0Full route|r" or "Re-plan")
+        self.replanBtn:SetWidth(solo and 84 or 70)
     end
     local ac = ns.db.arrow.shown and C.accent or C.faint
     self.arrowBtn.tex:SetVertexColor(ac[1], ac[2], ac[3])
@@ -1611,8 +1626,13 @@ function UI:DoRefresh()
     local ongoingData = self:OngoingData()
     local oc = 0
     for _, it in ipairs(ongoingData) do if it.task then oc = oc + 1 end end
-    self.tabs.ongoing.count:SetText(oc > 0 and oc or "")
-    self.tabs.route.count:SetText(m and m.count and m.count > 0 and m.count or "")
+    local function badge(n) return (n and n > 0) and (n > 99 and "99+" or tostring(n)) or "" end
+    local ob, rb = badge(oc), badge(m and m.count)
+    if ob ~= (self.tabs.ongoing.count:GetText() or "") or rb ~= (self.tabs.route.count:GetText() or "") then
+        self.tabs.ongoing.count:SetText(ob)
+        self.tabs.route.count:SetText(rb)
+        self:LayoutTabs()
+    end
 
     -- route tab
     self:UpdateCard()
@@ -1635,10 +1655,23 @@ function UI:Tick()
     local m = ns.routeMeta
     if m and m.at then
         local ago = floor(GetTime() - m.at)
-        self.plannedLabel:SetText(string.format("re-planned %s ago", ago < 60 and (ago .. "s") or (floor(ago / 60) .. "m")))
+        self.plannedLabel:SetText(string.format("planned %s ago", ago < 60 and (ago .. "s") or (floor(ago / 60) .. "m")))
     end
 end
 
 -- shared widgets for the extra tabs (Extras.lua)
-UI.W = {Font = Font, Skin = Skin, Button = Button, ProgressBar = ProgressBar, VirtualList = VirtualList,
+UI.W = {Font = Font, Skin = Skin, Button = Button, Toggle = Toggle, ProgressBar = ProgressBar, VirtualList = VirtualList,
     Checkbox = Checkbox, KindIcon = KindIcon, hex = hex, TaskTooltip = TaskTooltip, TaskMenu = TaskMenu}
+
+-- Shrink in combat: the mini card and a little transparency while you fight
+local combat = CreateFrame("Frame")
+combat:RegisterEvent("PLAYER_REGEN_DISABLED")
+combat:RegisterEvent("PLAYER_REGEN_ENABLED")
+combat:SetScript("OnEvent", function(_, ev)
+    if not UI.frame or not ns.db or not ns.db.ui then return end
+    local fight = ev == "PLAYER_REGEN_DISABLED" and ns.db.ui.combatMini
+    if (fight and true or nil) == UI.combatMini then return end
+    UI.combatMini = fight and true or nil
+    UI.frame:SetAlpha(fight and 0.8 or 1)
+    if not ns.db.ui.compact then UI:ApplyCompact() end
+end)

@@ -32,6 +32,7 @@ MapNotes.lua
 MapShare.lua
 MarkerWheel.lua
 RaidCallouts.lua
+Reminders.lua
 Mounts.lua
 NpcKeys.lua
 Guild.lua
@@ -77,3 +78,7 @@ VAchieve\Prey.lua
 VAchieve\Extras.lua
 VAchieve\Helpers.lua
 VAchieve\Completionist.lua
+VAchieve\StoryData.lua
+VAchieve\Story.lua
+VAchieve\AutoQuest.lua
+VAchieve\Abundance.lua

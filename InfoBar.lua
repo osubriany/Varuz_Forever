@@ -7,6 +7,7 @@
 -- Drag it with the left mouse button. Turn it off in /varuz.
 
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("InfoBar") -- timed under /varuz perf deep
 
 local isSecret, safe = ns.isSecret, ns.safe
 local FONT = "Fonts\\ARIALN.TTF"

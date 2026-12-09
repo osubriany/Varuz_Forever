@@ -684,6 +684,60 @@ add{id="za_loaknit", stop="zulaman", kind="event", name="Loaknit Den", tldr="Abu
     pts={{Z, 31.6, 26.1}}, ach=PROSPEROUS, crit=111432, poi={Z, 8525}}
 add{id="za_crypts", stop="eversong", kind="event", name="Watha'nan Crypts", tldr="Abundant Harvest is up here: finish one 3-minute run.",
     pts={{2395, 56.7, 65.8}}, ach=PROSPEROUS, crit=111431, poi={2395, 8528}}
-add{id="za_buffet", stop="zulaman", kind="grind", name="Sacred Buffet Devotee", tldr="Unlock every loa and trigger each listed Altar of Blessings blessing.",
-    note="Selection: Speed of Victory, Relaxing Flow, Predator's Gamble, Flame of Ether. Combat: Victor's Presence, Moment of Simplicity, Guaranteed Yield, War-Spoiled. Packpeddles: Victory, Hunt, Fire, War. Gathering: Glorious Pace!, Permanence Plentitude.",
-    ach="Altar of Blessings: Sacred Buffet Devotee", route=false}
+-- Altar of Blessings: Sacred Buffet Devotee (62121): 24 blessings, each a
+-- major loa + a lesser loa picked at the altar (Du'gal the Altar Keeper,
+-- Amani'Zar Village). A step waits until its lesser loa is unlocked
+-- (The Penitent Troll, DataMore.lua). Listed major loa by major loa, so you
+-- only swap the lesser one between steps.
+do
+    local BUFFET = "Altar of Blessings: Sacred Buffet Devotee"
+    local AX, AY = 43.2, 69.2 -- the altar / Du'gal
+    local LOA_TASK = { Kulzi = "pt_kulzi", Filo = "pt_filo", ["Mot'amra"] = "pt_motamra", ["Wila'ma"] = "pt_wilama",
+        Shadra = "pt_shadra", Puul = "pt_puul", Oe = "pt_oe", Dundun = "pt_dundun" }
+    local HOW = {
+        auto   = "It triggers the moment you pick it.",
+        hit    = "Fight anything and keep hitting until it procs (a Turnip Punching Bag by the altar works).",
+        brief  = "Enter combat for a few seconds (any mob or a Turnip Punching Bag).",
+        kill   = "Enter combat and kill one enemy.",
+        cast   = "Cast any spell or ability.",
+        gather = "Herb, mine, skin or fish in Zul'Aman until it triggers.",
+    }
+    local list = {
+        -- name, major, lesser, how (key or text)
+        {"Speed of Victory",      "Akil'zon", "Kulzi",    "auto"},
+        {"Relaxing Flow",         "Akil'zon", "Filo",     "auto"},
+        {"Victor's Presence",     "Akil'zon", "Mot'amra", "hit"},
+        {"Victorious Tactic",     "Akil'zon", "Shadra",   "brief"},
+        {"Burst of the Victorious", "Akil'zon", "Wila'ma", "Find a Packpeddle of Victory (mammoth vendor wandering Zul'Aman) and talk to it. Don't swap blessings first."},
+        {"Neverending Hunt",      "Halazzi",  "Kulzi",    "kill"},
+        {"Moment of Simplicity",  "Halazzi",  "Filo",     "hit"},
+        {"Guaranteed Yield",      "Halazzi",  "Mot'amra", "hit"},
+        {"Honed Edge",            "Halazzi",  "Shadra",   "brief"},
+        {"Predator's Gamble",     "Halazzi",  "Puul",     "auto"},
+        {"Patient Hunter",        "Halazzi",  "Oe",       "hit"},
+        {"Burst of the Ambusher", "Halazzi",  "Wila'ma",  "Find a Packpeddle of the Hunt (mammoth vendor wandering Zul'Aman) and talk to it. Don't swap blessings first."},
+        {"Flame of Ether",        "Jan'alai", "Kulzi",    "auto"},
+        {"Flowing Flame",         "Jan'alai", "Filo",     "cast"},
+        {"Ensorcelled by Flame",  "Jan'alai", "Mot'amra", "hit"},
+        {"Creeping Flame",        "Jan'alai", "Shadra",   "brief"},
+        {"Glorious Pace!",        "Jan'alai", "Dundun",   "gather"},
+        {"Burst of the Efficient", "Jan'alai", "Wila'ma", "Find a Packpeddle of Fire (mammoth vendor wandering Zul'Aman) and talk to it. Don't swap blessings first."},
+        {"Persist!",              "Nalorakk", "Kulzi",    "Enter combat and let your health drop to 15% or lower (pull a pack, don't heal)."},
+        {"Guard Shift Change",    "Nalorakk", "Filo",     "Enter combat and let your health drop to 50% or lower."},
+        {"War-Spoiled",           "Nalorakk", "Mot'amra", "hit"},
+        {"Preparations Proved",   "Nalorakk", "Shadra",   "brief"},
+        {"Permanence Plentitude", "Nalorakk", "Dundun",   "Herb, mine, skin or fish in Zul'Aman until you get its buff, then enter combat and get hit."},
+        {"Burst of the Berserker", "Nalorakk", "Wila'ma", "Find a Packpeddle of War (mammoth vendor wandering Zul'Aman) and talk to it. Don't swap blessings first."},
+    }
+    for i, b in ipairs(list) do
+        local name, major, lesser, how = b[1], b[2], b[3], b[4]
+        local loaTask = LOA_TASK[lesser]
+        add{id=("za_buffet%02d"):format(i), stop="zulaman", kind="grind", name=name,
+            tldr=("Altar: pick %s + %s. %s"):format(major, lesser, HOW[how] or how),
+            pts={{Z, AX, AY, ("At the Altar of Blessings (Du'gal) pick %s + %s. %s"):format(major, lesser, HOW[how] or how)}},
+            note="Step " .. i .. " of 24. No altar yet? Unlock any lesser loa, then do Du'gal the Altar Keeper's quest here. A blessing needs its lesser loa unlocked first (The Penitent Troll).",
+            ach=BUFFET, crit=name, route=false,
+            -- waits until the lesser loa is unlocked
+            gate=function(self) local l = loaTask and ns.TaskById[loaTask] return not l or self:IsDone(l) end}
+    end
+end

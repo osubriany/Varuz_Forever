@@ -7,6 +7,7 @@
 -- each person's settings.
 
 local _, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("Presence") -- timed under /varuz perf deep
 
 local PREFIX = "VaruzF"
 local HELLO_EVERY = 15 * 60

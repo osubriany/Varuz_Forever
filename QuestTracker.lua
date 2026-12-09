@@ -21,6 +21,7 @@
 -- professions) and sits just below this list. Off while Kaliel's Tracker is loaded.
 
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("QuestTracker") -- timed under /varuz perf deep
 
 local WIDTH = 250
 local P = "|cff66ccffVaruz_Forever|r: "
@@ -968,7 +969,7 @@ local function itemButton(i)
 	b.count:SetPoint("BOTTOMRIGHT", -1, 1)
 	b.cd = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
 	b.cd:SetAllPoints()
-	b:SetHighlightTexture("Interface\Buttons\ButtonHilight-Square", "ADD")
+	b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
 	b:SetScript("OnEnter", function(self)
 		if not self.link then return end
 		GameTooltip:SetOwner(self, "ANCHOR_LEFT")

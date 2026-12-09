@@ -9,6 +9,7 @@
 --   slot does not take it.
 
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("Tidy") -- timed under /varuz perf deep
 
 ---------------------------------------------------------------------------
 -- Action bars

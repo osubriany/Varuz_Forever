@@ -11,6 +11,7 @@
 -- Difficulty must match where the achievement names one.
 -------------------------------------------------------------------------------
 local _, varuz = ...
+local CreateFrame, C_Timer = varuz.PerfScope("VAchieve Prey") -- timed under /varuz perf deep
 varuz.VA = varuz.VA or {} -- VAchieve keeps its own table inside Varuz Forever
 local ns = varuz.VA
 

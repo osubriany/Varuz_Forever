@@ -22,6 +22,7 @@
 --   4. Report total ETA and savings vs. the guide's original order.
 -------------------------------------------------------------------------------
 local _, varuz = ...
+local CreateFrame, C_Timer = varuz.PerfScope("VAchieve Router") -- timed under /varuz perf deep
 varuz.VA = varuz.VA or {} -- VAchieve keeps its own table inside Varuz Forever
 local ns = varuz.VA
 

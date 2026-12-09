@@ -17,6 +17,7 @@
 -- Options: /varuz > Travel > Waypoints. Off: the game's own marker is back.
 
 local _, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("Waypoint") -- timed under /varuz perf deep
 local isSecret, safe = ns.isSecret, ns.safe
 local P = ns.P or "Varuz: "
 local W = {}

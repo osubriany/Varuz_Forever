@@ -21,6 +21,7 @@
 -- most once per 30 seconds; the loot window stays open so you can make room.
 
 local _, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("LootFeed") -- timed under /varuz perf deep
 
 local isSecret, safe = ns.isSecret, ns.safe
 

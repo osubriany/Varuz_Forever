@@ -11,6 +11,7 @@
 -- the loot lines in chat ("X receives loot: [item]") for the Mythic+ chest
 -- and bonus rolls. The same drop from both is shown once.
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("GearAdvisor LootAlert") -- timed under /varuz perf deep
 local GA = ns.GearAdvisor
 local safe, isSecret = ns.safe, ns.isSecret
 local function plain(v) if v == nil or isSecret(v) then return nil end return v end
@@ -31,9 +32,12 @@ local function gainsFor(link)
 	if not p then return nil, "no profile" end
 	local it = GA.ReadItem(link)
 	if not it then return nil, "loading" end
-	if not it.usable then return nil end
+	if not it.usable then return nil, it end
 	local minG = GA.MinGain(p)
 	local out
+	-- fully upgraded against your gear fully upgraded (nil when it's maxed already)
+	local mg, rank
+	if GA.MaxedGains then mg, rank = GA.MaxedGains(it) end
 	for _, mode in ipairs(GA.MODES) do
 		-- the same item you already have, at least as high: not an upgrade
 		local r = GA.Result(mode)
@@ -44,9 +48,11 @@ local function gainsFor(link)
 		end
 		if not own or (it.ilvl or 0) > (own.ilvl or 0) then
 			local g, slot, pct = GA.GainForItem(it, mode)
-			if g and g >= minG then
+			local m = mg and mg[mode]
+			if (g and g >= minG) or (m and m.g >= minG) then
 				out = out or {}
-				out[mode] = { g = g, slot = slot, pct = pct }
+				out[mode] = { g = g or 0, slot = slot or (m and m.slot), pct = pct or 0,
+					maxPct = m and m.pct, rank = m and rank }
 			end
 		end
 	end
@@ -229,7 +235,8 @@ local function show(link, who, classFile, gains, it)
 	for _, mode in ipairs(order) do
 		local gm = gains[mode]
 		if gm then
-			parts[#parts + 1] = ("%s%+.1f%%|r %s"):format(GREEN, gm.pct, GA.MODE_NAME[mode] or mode)
+			parts[#parts + 1] = ("%s%+.1f%%|r %s"):format(gm.pct > 0.05 and GREEN or GREY, gm.pct, GA.MODE_NAME[mode] or mode)
+				.. (gm.maxPct and ("%s (%s %+.1f%%)|r"):format(GREY, gm.rank, gm.maxPct) or "")
 			slotName = slotName or SLOT_NAME[gm.slot]
 		end
 	end
@@ -344,4 +351,61 @@ function GA.LootAlertTest()
 	local gains = {}
 	for mode, gm in pairs(e.gain) do gains[mode] = { g = gm.g, slot = gm.slot, pct = gm.pct } end
 	show(e.link, "Testplayer-Realm", select(2, UnitClass("player")), gains, e.it)
+end
+
+---------------------------------------------------------------------------
+-- Loot rolls: the game's roll frame says how much the item adds for you
+-- (a line above its name), scored like the cards above.
+---------------------------------------------------------------------------
+GA.UpgradeGains = gainsFor
+
+local function rollOn() return ns.F("lootRollGain") end
+
+local function rollText(gains)
+	local parts = {}
+	local order = GA.ViewMode() == "aoe" and { "aoe", "st" } or { "st", "aoe" }
+	local short = { st = "ST", aoe = "AoE" }
+	for _, mode in ipairs(order) do
+		local gm = gains[mode]
+		if gm then
+			parts[#parts + 1] = ("%s%+.1f%%|r %s"):format(gm.pct > 0.05 and GREEN or GREY, gm.pct, short[mode])
+				.. (gm.maxPct and ("%s (%s %+.1f%%)|r"):format(GREY, gm.rank, gm.maxPct) or "")
+		end
+	end
+	return "Upgrade: " .. table.concat(parts, "  ")
+end
+
+local function paintRoll(frame, tries)
+	local fs = frame.varuzGain
+	if not fs then
+		fs = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		fs:SetFont(STANDARD_TEXT_FONT, 11, "OUTLINE")
+		fs:SetJustifyH("LEFT")
+		frame.varuzGain = fs
+	end
+	fs:ClearAllPoints()
+	if frame.Name then fs:SetPoint("BOTTOMLEFT", frame.Name, "TOPLEFT", 0, 2)
+	else fs:SetPoint("BOTTOM", frame, "TOP", 0, 2) end
+	fs:SetText("")
+	local rollID = frame.rollID
+	if not (rollOn() and rollID and GA.Profile()) then return end
+	local link = plain(safe(GetLootRollItemLink, rollID))
+	if type(link) ~= "string" then return end
+	local _, _, _, loc = C_Item.GetItemInfoInstant(link)
+	if not loc or loc == "" or loc == "INVTYPE_NON_EQUIP_IGNORE" then return end
+	local gains, it = gainsFor(link)
+	if it == "loading" then
+		-- item data not here yet: look again shortly (same roll only)
+		if (tries or 0) < 8 then
+			C_Timer.After(0.25, function() if frame.rollID == rollID then paintRoll(frame, (tries or 0) + 1) end end)
+		end
+		return
+	end
+	if gains then fs:SetText(rollText(gains))
+	elseif type(it) == "table" and it.usable then fs:SetText(GREY .. "Not an upgrade for you|r")
+	elseif type(it) == "table" then fs:SetText(GREY .. "Not usable by your spec|r") end
+end
+
+if GroupLootFrame_SetupItemDisplay then
+	hooksecurefunc("GroupLootFrame_SetupItemDisplay", function(frame) pcall(paintRoll, frame) end)
 end

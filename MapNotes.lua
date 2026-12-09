@@ -11,6 +11,7 @@
 -- opening the map in combat fails.
 
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("MapNotes") -- timed under /varuz perf deep
 
 local P = "|cff66ccffVaruz_Forever|r: "
 local PIN_SIZE = 18

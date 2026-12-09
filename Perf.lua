@@ -51,6 +51,58 @@ function ns.PerfWrapMethod(tbl, key, label)
 end
 
 ---------------------------------------------------------------------------
+-- Deep mode (/varuz perf deep): every file's frame events, OnUpdates and
+-- timers are timed under the file's name ("Nameplates: UNIT_AURA"). Each
+-- file starts with
+--   local CreateFrame, C_Timer = ns.PerfScope("Nameplates")
+-- which hands it a CreateFrame whose frames time their OnEvent / OnUpdate,
+-- and a C_Timer whose callbacks are timed. Off, the cost is one flag check.
+-- Secure (protected) frames are left alone.
+---------------------------------------------------------------------------
+Perf.deep = false
+local realCreateFrame, realTimer = CreateFrame, C_Timer
+local function timed(label, fn)
+	return function(...)
+		if not Perf.deep then return fn(...) end
+		return finish(label, nil, debugprofilestop(), fn(...))
+	end
+end
+local function timedEvent(prefix, fn)
+	local labels = {}
+	return function(self, event, ...)
+		if not Perf.deep then return fn(self, event, ...) end
+		local label = labels[event]
+		if not label then label = prefix .. tostring(event) labels[event] = label end
+		return finish(label, nil, debugprofilestop(), fn(self, event, ...))
+	end
+end
+local function wrapScript(file, name, fn)
+	if type(fn) ~= "function" then return fn end
+	if name == "OnEvent" then return timedEvent(file .. ": ", fn) end
+	if name == "OnUpdate" then return timed(file .. ": OnUpdate", fn) end
+	return fn
+end
+function ns.PerfScope(file)
+	local function createFrame(kind, name, parent, template, ...)
+		local f = realCreateFrame(kind, name, parent, template, ...)
+		local secure = (type(template) == "string" and template:find("Secure")) or (f.IsProtected and f:IsProtected())
+		if not secure then
+			local set, hook = f.SetScript, f.HookScript
+			f.SetScript = function(self, script, fn) return set(self, script, wrapScript(file, script, fn)) end
+			f.HookScript = function(self, script, fn, ...) return hook(self, script, wrapScript(file, script, fn), ...) end
+		end
+		return f
+	end
+	local timerLabel = file .. ": timer"
+	local timer = setmetatable({
+		After = function(d, fn) return realTimer.After(d, type(fn) == "function" and timed(timerLabel, fn) or fn) end,
+		NewTimer = function(d, fn, ...) return realTimer.NewTimer(d, type(fn) == "function" and timed(timerLabel, fn) or fn, ...) end,
+		NewTicker = function(d, fn, ...) return realTimer.NewTicker(d, type(fn) == "function" and timed(file .. ": ticker " .. tostring(d) .. " s", fn) or fn, ...) end,
+	}, { __index = realTimer })
+	return createFrame, timer
+end
+
+---------------------------------------------------------------------------
 -- Named entry points, wrapped once the game has logged in. (No global is
 -- ever replaced: an addon writing CreateFrame, even to put it back, taints
 -- every Blizzard frame made after, which breaks the combat log and status bars.)
@@ -73,8 +125,15 @@ local function wrapNamed()
 	end
 end
 local login = CreateFrame("Frame")
+-- deep timing left on: from the first moment the saved settings exist, so a
+-- stutter right after logging in is caught too
+login:RegisterEvent("ADDON_LOADED")
 login:RegisterEvent("PLAYER_LOGIN")
-login:SetScript("OnEvent", function()
+login:SetScript("OnEvent", function(_, event, name)
+	if event == "ADDON_LOADED" then
+		if name == ADDON and VaruzForeverDB and VaruzForeverDB.perfDeep then Perf.deep = true end
+		return
+	end
 	-- a moment later, once every part has set itself up
 	C_Timer.After(1, wrapNamed)
 end)
@@ -84,6 +143,15 @@ end)
 ---------------------------------------------------------------------------
 function Perf.Command(arg)
 	local P = ns.P or "Varuz: "
+	if arg == "deep" then
+		Perf.deep = not Perf.deep
+		VaruzForeverDB = VaruzForeverDB or {}
+		VaruzForeverDB.perfDeep = Perf.deep or nil
+		wipe(Perf.stats) wipe(Perf.slow)
+		print(P .. (Perf.deep and "deep timing on (stays on through reloads and logins): every part's events, updates and timers are timed (timings cleared). After a stutter, /varuz perf. /varuz perf deep again turns it off."
+			or "deep timing off"))
+		return
+	end
 	if arg == "reset" then
 		wipe(Perf.stats) wipe(Perf.slow)
 		print(P .. "timings cleared")

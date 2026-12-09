@@ -10,6 +10,7 @@
 -- The list is shared: read it, don't change it.
 
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("Bags") -- timed under /varuz perf deep
 
 local Bags = {}
 ns.Bags = Bags

@@ -3,6 +3,7 @@
 -- refresh loop, waypoint integration and slash commands.
 -------------------------------------------------------------------------------
 local ADDON, varuz = ...
+local CreateFrame, C_Timer = varuz.PerfScope("VAchieve Core") -- timed under /varuz perf deep
 varuz.VA = varuz.VA or {} -- VAchieve keeps its own table inside Varuz Forever
 local ns = varuz.VA
 ns.varuz = varuz
@@ -56,7 +57,7 @@ ns.KIND = {
 -- Saved variables
 -------------------------------------------------------------------------------
 local DEFAULTS = {
-    ui = {shown = true, compact = false, scale = 1, h = 560, tab = "route"},
+    ui = {shown = true, compact = false, combatMini = true, scale = 1, h = 480, tab = "route"},
     arrow = {shown = true, scale = 1, withWindow = true},
     minimap = {angle = 210, hide = false},
     fix = {},   -- learned waypoint corrections: [taskId] = {pointIndex, map, x, y}
@@ -74,6 +75,7 @@ local DEFAULTS = {
         preyHelper = true,    -- Hunt Table panel: which targets you still need
         alarms = true,        -- raid-warning style alert when a needed timed step goes live
         autoLearn = false,    -- save corrected waypoints without asking
+        autoQuest = true,     -- accept / hand in quests that are route steps
     },
 }
 local CHAR_DEFAULTS = {done = {}, skip = {}, sub = {}, include = {}, active = {}, weekly = {}, focus = {}, eta = {}, played = 0}
@@ -177,7 +179,11 @@ do
     for _, n in ipairs(ns.ExtraNodes or {}) do
         local map, x, y, ach, crit, q, cls, name = n[1], n[2], n[3], n[4], n[5], n[6], n[7], n[8]
         name = name:gsub("%s*<.->", ""):gsub("^%[%[.*", "")
-        if cls == "MoreThanJustThierRoots" then name = "Haranir root" end
+        if cls == "MoreThanJustThierRoots" then
+            local info = C_Map.GetMapInfo and C_Map.GetMapInfo(map)
+            local zone = info and info.name
+            name = zone and ("Haranir root in " .. zone) or "Haranir root"
+        end
         local stop = ns.MapToStop[map]
         local key = ach .. ":" .. crit
         if stop and not covered[key] and not SKIP[cls] then
@@ -206,6 +212,36 @@ end
 for i, t in ipairs(ns.Tasks) do
     t.index = i
     ns.TaskById[t.id] = t
+end
+
+-- A map's zone name ("Mount Hyjal"), for steps the arrow can't reach.
+local mapNames = {}
+function ns.MapName(mapID)
+    if not mapID then return nil end
+    local n = mapNames[mapID]
+    if n == nil then
+        local info = C_Map.GetMapInfo and C_Map.GetMapInfo(mapID)
+        n = info and info.name or false
+        mapNames[mapID] = n
+    end
+    return n or nil
+end
+
+-- "Mount Hyjal (Kalimdor)": the zone and, when it's elsewhere, its continent
+function ns.WhereText(mapID)
+    local zone = ns.MapName(mapID)
+    if not zone then return nil end
+    local guard, m = 0, mapID
+    while m and guard < 8 do
+        local info = C_Map.GetMapInfo(m)
+        if not info then break end
+        if info.mapType == (Enum.UIMapType and Enum.UIMapType.Continent or 2) then
+            if info.name ~= zone then return zone .. " (" .. info.name .. ")" end
+            break
+        end
+        m, guard = info.parentMapID, guard + 1
+    end
+    return zone
 end
 
 function ns:StopForMap(mapID)
@@ -497,9 +533,13 @@ local function questsOnMap(map)
 end
 
 function ns.ChainQuestPointNow(id, basePts)
-    if C_QuestLog.GetNextWaypoint then
-        local ok, m, wx, wy = pcall(C_QuestLog.GetNextWaypoint, id)
-        if ok and m and wx and wy and not isSecret(m) and not isSecret(wx) then return m, wx * 100, wy * 100 end
+    -- the quest's own target first: its marker (objective area, or the turn-in
+    -- once done) on the quest's zone map. The game's "next waypoint" is only the
+    -- next hop on its travel path (a city exit, a portal), not where the quest is.
+    local qmap = GetQuestUiMapID and GetQuestUiMapID(id)
+    if type(qmap) == "number" and not isSecret(qmap) and qmap > 0 then
+        local q = questsOnMap(qmap)[id]
+        if q then return qmap, q[1], q[2] end
     end
     local maps = {}
     local here = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
@@ -514,7 +554,19 @@ function ns.ChainQuestPointNow(id, basePts)
             if ok and type(x) == "number" and not isSecret(x) and x > 0 then return map, x * 100, y * 100 end
         end
     end
+    -- no marker anywhere we looked: the game's next hop is better than nothing
+    if C_QuestLog.GetNextWaypoint then
+        local ok, m, wx, wy = pcall(C_QuestLog.GetNextWaypoint, id)
+        if ok and m and wx and wy and not isSecret(m) and not isSecret(wx) then return m, wx * 100, wy * 100 end
+    end
     return nil
+end
+
+-- the game's hint for the way there ("Take the portal to ..."), or nil
+function ns.ChainQuestVia(id)
+    if not C_QuestLog.GetNextWaypointText then return nil end
+    local ok, txt = pcall(C_QuestLog.GetNextWaypointText, id)
+    if ok and type(txt) == "string" and not isSecret(txt) and txt ~= "" then return txt end
 end
 
 -- t.chain = {questIDs in order}: a storyline. The step follows the part you're
@@ -777,6 +829,7 @@ end
 local posCache = {}
 function ns:WorldPos(map, x, y)
     if type(map) ~= "number" then return nil end -- named map not resolved yet
+    if type(x) ~= "number" or type(y) ~= "number" then return nil end -- a map with no spot on it
     local key = map * 100000000 + floor(x * 100) * 10000 + floor(y * 100)
     local c = posCache[key]
     if c ~= nil then return c or nil end
@@ -1009,8 +1062,8 @@ function ns:SoloSet()
     soloAchs(id, achs, 0)
     local set = {}
     for _, t in ipairs(self.Tasks) do
-        local a = t.ach and self:ResolveAch(t.ach)
-        if a and achs[a] then set[t] = true end
+        local a = (t.ach and self:ResolveAch(t.ach)) or t.soloAch
+        if (a and achs[a]) or (t.alsoFor and achs[t.alsoFor]) then set[t] = true end
     end
     -- what those steps wait on: a quest another step turns in or walks through
     local want = {}
@@ -1040,6 +1093,7 @@ function ns:ClearSolo(quiet)
     if self.cdb.soloScope then self.db.opts.scope = self.cdb.soloScope end
     self.cdb.soloScope = nil
     soloCache.id, soloCache.set = nil, nil
+    if self.Story then self.Story:Clear() end
     self:InvalidateState()
     self:Dirty("solo")
     if not quiet then
@@ -1208,6 +1262,18 @@ function ns:UpdateWaypoint(force)
         return
     end
     local o = self.db.opts
+    -- A quest step on another continent: track the quest itself. The game
+    -- routes a tracked quest across continents (portals, boats); a plain map
+    -- pin it only marks on the map.
+    if o.pin and t.q and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(t.q) and C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID then
+        local ppos, tpos = self:PlayerPos(), self:PointPos(p)
+        if not (ppos and tpos and self.Dist(ppos, tpos)) then
+            if self.pinOwned and C_Map.ClearUserWaypoint then C_Map.ClearUserWaypoint() end
+            self.pinOwned = nil
+            pcall(C_SuperTrack.SetSuperTrackedQuestID, t.q)
+            return
+        end
+    end
     if o.pin and C_Map.CanSetUserWaypointOnMap and C_Map.CanSetUserWaypointOnMap(p[1]) then
         local ok = pcall(C_Map.SetUserWaypoint, UiMapPoint.CreateFromCoordinates(p[1], p[2] / 100, p[3] / 100))
         if ok then
@@ -1420,6 +1486,8 @@ function ns:OnTick(elapsed)
 
     local ppos = self:PlayerPos()
     if ppos then self:CheckArrival(ppos) end
+    -- the window's distance and arrow keep moving even while a plan is being worked out
+    if self.UI and self.UI.Tick then self.UI:Tick() end
 
     -- Detect a finished current step quickly (quest flags have no event)
     if slowAcc >= 2 then
@@ -1464,7 +1532,6 @@ function ns:OnTick(elapsed)
         -- nothing to re-plan: just restart the idle timer
         self.lastSolve = now
     end
-    if self.UI and self.UI.Tick then self.UI:Tick() end
 end
 
 -------------------------------------------------------------------------------
@@ -1619,10 +1686,12 @@ SlashCmdList.VACHIEVE = function(msg)
         if ns.Completionist then
             if rest == "on" then ns.Completionist:Set(true) elseif rest == "off" then ns.Completionist:Set(false) else ns.Completionist:Toggle() end
         end
+    elseif cmd == "abundance" or cmd == "ab" then
+        if ns.Abundance then ns.Abundance:Toggle() end
     elseif cmd == "unskip" then
         wipe(ns.cdb.skip); ns:InvalidateState(); ns:Dirty("unskip")
     else
-        ns:Print("/va - toggle window | /va arrow | /va done | /va skip | /va next | /va back | /va replan | /va scope <auto|all|coiled|vaults|voidstorm|harandar|zulaman> | /va completionist [on|off] | /va unskip | /va reset all")
+        ns:Print("/va - toggle window | /va arrow | /va done | /va skip | /va next | /va back | /va replan | /va scope <auto|all|coiled|vaults|voidstorm|harandar|zulaman> | /va completionist [on|off] | /va abundance | /va unskip | /va reset all")
     end
 end
 

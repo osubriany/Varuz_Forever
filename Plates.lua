@@ -8,6 +8,7 @@
 -- The returned list is shared: read it, don't change it.
 
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("Plates") -- timed under /varuz perf deep
 
 local Plates = {}
 ns.Plates = Plates

@@ -12,6 +12,7 @@
 -- when "Hide micro menu" has put that bar away.
 
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("MinimapButtons") -- timed under /varuz perf deep
 local safe, isSecret = ns.safe, ns.isSecret
 local function plain(v) if isSecret(v) then return nil end return v end
 

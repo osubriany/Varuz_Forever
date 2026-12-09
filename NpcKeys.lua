@@ -10,6 +10,7 @@
 -- number after the others, and is picked through the game's API.
 
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("NpcKeys") -- timed under /varuz perf deep
 local isSecret, safe = ns.isSecret, ns.safe
 local function plain(v) if isSecret(v) then return nil end return v end
 local function on() return ns.F("npcKeys") end

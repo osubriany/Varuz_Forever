@@ -4,10 +4,11 @@
 --   * Counter ETAs measured from your own pace
 --   * Event alarms when a needed timed step goes live
 --   * "Route this" from Blizzard's achievement window (Alt-click / button)
---   * Progress tab: Midnight completion dashboard
+--   * Plan tab: which Midnight achievement to do next
 --   * Learned waypoint corrections
 -------------------------------------------------------------------------------
 local _, varuz = ...
+local CreateFrame, C_Timer = varuz.PerfScope("VAchieve Extras") -- timed under /varuz perf deep
 varuz.VA = varuz.VA or {} -- VAchieve keeps its own table inside Varuz Forever
 local ns = varuz.VA
 
@@ -40,7 +41,8 @@ local function achDone(ref)
 end
 local function achName(ref)
     local id = ns:ResolveAch(ref)
-    local _, name = id and GetAchievementInfo(id)
+    local _, name
+    if id then _, name = GetAchievementInfo(id) end
     return name or tostring(ref)
 end
 
@@ -139,9 +141,9 @@ function X:WeekData()
         local t = ns.TaskById[id]
         if t and ns:IsActive(t) then caveUp = t end
     end
-    rows[#rows + 1] = {name = "Abundance cave", task = caveUp,
+    rows[#rows + 1] = {name = "Abundance cave", task = caveUp, abundance = true,
         status = caveUp and ("|cff5ce680" .. caveUp.name .. "|r") or "|cff9aa1adunknown|r",
-        how = "The active cave rotates every 8 hours."}
+        how = "Caves take turns. Click: Abundance planner."}
 
     -- Weekly lockouts
     header("THIS WEEK  |cff9aa1adresets in " .. ns.FormatTimeShort(secsToWeekly() or 0) .. "|r")
@@ -297,16 +299,25 @@ function X:RouteAchievement(id)
     local _, name, _, done = GetAchievementInfo(id)
     if not name then ns:Print("Unknown achievement " .. tostring(id)); return end
     if done then ns:Print(name .. " is already complete."); return end
-    local byStop, list = {}, {}
-    for _, t in ipairs(ns.Tasks) do
-        if ns:ResolveAch(t.ach) == id and not ns:IsDone(t) then
-            list[#list + 1] = t
-            if t.pts then byStop[t.stop] = (byStop[t.stop] or 0) + 1 end
+    local list, mapped
+    local function collect()
+        list, mapped = {}, 0
+        for _, t in ipairs(ns.Tasks) do
+            if (ns:ResolveAch(t.ach) == id or t.soloAch == id or t.alsoFor == id) and not ns:IsDone(t) then
+                list[#list + 1] = t
+                if t.pts then mapped = mapped + 1 end
+            end
         end
     end
-    local best, bestN
-    for k, n in pairs(byStop) do if not bestN or n > bestN then best, bestN = k, n end end
-    if best then
+    collect()
+    -- no map steps in the guide: build them from AllTheThings (storylines, campaigns...)
+    local missing
+    if mapped == 0 and ns.Story then
+        local n
+        n, missing = ns.Story:Build(id)
+        if n and n > 0 then collect() end
+    end
+    if mapped > 0 then
         for _, t in ipairs(list) do
             ns.cdb.include[t.id] = true
             ns.cdb.skip[t.id] = nil
@@ -318,6 +329,9 @@ function X:RouteAchievement(id)
         ns:InvalidateState()
         ns:Dirty("routeach")
         ns:Print(string.format("Routing only |cffffd24d%s|r: %d step%s. Click Re-plan for your full route again.", name, #list, #list == 1 and "" or "s"))
+        if missing and #missing > 0 then
+            ns:Print("No place known yet for: " .. table.concat(missing, ", ", 1, math.min(#missing, 6)) .. (#missing > 6 and " ..." or ""))
+        end
         ns.UI:SelectTab("route")
     else
         ns.cdb.focus[id] = true
@@ -325,7 +339,8 @@ function X:RouteAchievement(id)
         ns:InvalidateState()
         ns:InvalidateZoneAch()
         ns:Dirty("focus")
-        ns:Print(string.format("|cffffd24d%s|r has no map steps yet: added to your Focus list (Ongoing tab) with its missing criteria.", name))
+        ns:Print(string.format("|cffffd24d%s|r has no map steps yet: added to your Focus list (Ongoing tab) with its missing criteria.%s", name,
+            (ns.Story and not ns.Story:Available()) and " (With AllTheThings on, storylines get their quest steps.)" or ""))
         ns.UI:SelectTab("ongoing")
     end
     if not ns.UI.frame:IsShown() then ns.UI.frame:Show() end
@@ -343,15 +358,78 @@ function X:ApplyFocus()
     end
 end
 
+-- Krowi_AchievementFilter draws its own achievement rows (their own OnClick,
+-- where Alt adds to its Watch List by default). Alt-click on them routes in
+-- VAchieve instead; other clicks go on to Krowi as before.
+local function krowiId(row)
+    local a = row and row.Achievement
+    return type(a) == "table" and a.Id or nil
+end
+local function wrapKrowiRow(row)
+    if not row or row.vaWrapped or not row.GetScript then return end
+    local orig = row:GetScript("OnClick")
+    if not orig then return end
+    row.vaWrapped = true
+    row:SetScript("OnClick", function(self, button, ...)
+        local id = krowiId(self)
+        if id then
+            X.lastAch = id
+            X:UpdateAchButton()
+            if button == "LeftButton" and IsAltKeyDown() and not IsShiftKeyDown() and not IsControlKeyDown() then
+                X:RouteAchievement(id)
+                return
+            end
+        end
+        return orig(self, button, ...)
+    end)
+end
+local krowiHooked = {}
+function X:HookKrowi()
+    for _, name in ipairs({"KrowiAF_AchievementsFrame", "KrowiAF_AchievementsFrameLight"}) do
+        local fr = _G[name]
+        local sb = fr and fr.ScrollBox
+        if sb and not krowiHooked[sb] and ScrollUtil and ScrollUtil.AddAcquiredFrameCallback then
+            krowiHooked[sb] = true
+            ScrollUtil.AddAcquiredFrameCallback(sb, function(_, row) wrapKrowiRow(row) end, X, true)
+        end
+    end
+end
+
 local hookedAchUI = false
 function X:HookAchievementUI()
     if hookedAchUI or not AchievementFrame then return end
     hookedAchUI = true
-    if AchievementTemplateMixin and AchievementTemplateMixin.ProcessClick then
+    -- Each achievement button copied ProcessClick from the mixin when it was
+    -- made, so patching the mixin misses buttons that already exist: wrap it
+    -- on every button the list hands out (existing ones included).
+    local function wrap(btn)
+        if not btn or btn.vaWrapped or type(btn.ProcessClick) ~= "function" then return end
+        btn.vaWrapped = true
+        local orig = btn.ProcessClick
+        btn.ProcessClick = function(self, ...)
+            local data = self.GetElementData and self:GetElementData()
+            local id = type(data) == "table" and data.id
+            if id then
+                X.lastAch = id
+                X:UpdateAchButton()
+                if IsAltKeyDown() then X:RouteAchievement(id); return end
+            end
+            return orig(self, ...)
+        end
+    end
+    self:HookKrowi()
+    -- Krowi may build its list later (first time the window opens)
+    if AchievementFrame and AchievementFrame.HookScript then
+        AchievementFrame:HookScript("OnShow", function() X:HookKrowi() end)
+    end
+    local sb = AchievementFrameAchievements and AchievementFrameAchievements.ScrollBox
+    if sb and ScrollUtil and ScrollUtil.AddAcquiredFrameCallback then
+        ScrollUtil.AddAcquiredFrameCallback(sb, function(_, btn) wrap(btn) end, X, true)
+    elseif AchievementTemplateMixin and AchievementTemplateMixin.ProcessClick then
         local orig = AchievementTemplateMixin.ProcessClick
         AchievementTemplateMixin.ProcessClick = function(btn, ...)
             local data = btn.GetElementData and btn:GetElementData()
-            local id = data and data.id
+            local id = type(data) == "table" and data.id
             if id then
                 X.lastAch = id
                 X:UpdateAchButton()
@@ -371,7 +449,8 @@ function X:HookAchievementUI()
 end
 function X:UpdateAchButton()
     if not self.achButton then return end
-    local _, name, _, done = self.lastAch and GetAchievementInfo(self.lastAch)
+    local _, name, done
+    if self.lastAch then _, name, _, done = GetAchievementInfo(self.lastAch) end
     if name then
         self.achButton:SetLabel((done and "|cff9aa1adDone: |r" or "Route in VAchieve: ") .. name)
     end
@@ -586,17 +665,38 @@ function X:CreateWeekTab()
                     end
                 end
                 GameTooltip:AddLine(" ")
-                GameTooltip:AddLine("Click: mark done / not done this week", 0.45, 0.48, 0.55)
+                GameTooltip:AddLine("Click: load these steps into the guide", 0.45, 0.48, 0.55)
+                GameTooltip:AddLine("Right-click: mark done / not done this week", 0.45, 0.48, 0.55)
                 GameTooltip:Show()
             end
         end)
         r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        -- Click loads the row's achievement into the guide (its steps only, as
+        -- Alt-click in the achievement window does), with this row's step first.
+        local function achOf(t)
+            for _, ref in ipairs({ t.ach or false, t.soloAch or false, t.alsoFor or false }) do
+                local id = ref and ns:ResolveAch(ref)
+                if id and not achDone(id) then return id end
+            end
+        end
         r:SetScript("OnClick", function(self, btn)
             local it = self.item
             if not it then return end
-            if it.weekly then X:ToggleWeekly(it.weekly)
+            if it.weekly then
+                -- right-click: mark done / not done this week
+                if btn == "RightButton" then X:ToggleWeekly(it.weekly) return end
+                for _, a in ipairs(it.weekly.achs) do
+                    local id = ns:ResolveAch(a)
+                    if id and not achDone(id) then X:RouteAchievement(id) return end
+                end
+                ns:Print(it.name .. ": nothing left to route.")
+            elseif it.abundance and btn ~= "RightButton" and ns.Abundance then ns.Abundance:Open()
             elseif it.task then
-                if btn == "RightButton" then W().TaskMenu(self, it.task) else ns:Pin(it.task); ns.UI:SelectTab("route") end
+                if btn == "RightButton" then W().TaskMenu(self, it.task) return end
+                local id = achOf(it.task)
+                if id then X:RouteAchievement(id) end
+                ns:Pin(it.task)
+                ns.UI:SelectTab("route")
             end
         end)
         return r
@@ -628,40 +728,165 @@ function X:CreateWeekTab()
     self.weekList = list
 end
 
-function X:CreateProgressTab()
-    local page = ns.UI.pages.progress
-    local Cc = C()
-    local big = W().Font(page, 20, Cc.text)
-    big:SetPoint("TOPLEFT", 12, -12)
-    self.pBig = big
-    local sub = W().Font(page, 11, Cc.dim, nil, ns.FONT_NARROW)
-    sub:SetPoint("TOPLEFT", big, "BOTTOMLEFT", 0, -4)
-    sub:SetPoint("RIGHT", page, "RIGHT", -12, 0)
-    sub:SetWordWrap(true)
-    sub:SetMaxLines(3)
-    self.pSub = sub
-    local bar = W().ProgressBar(page, 6)
-    bar:SetPoint("TOPLEFT", 12, -62)
-    bar:SetPoint("TOPRIGHT", -12, -62)
-    self.pBar = bar
-    self.pOpen = {}
+-------------------------------------------------------------------------------
+-- Plan tab: which Midnight achievement to do next. Every one you haven't
+-- earned, ranked by how soon VAchieve can finish it for you:
+--   Quick here        routed steps in the zone you're in, fewest minutes first
+--   Quick elsewhere   routed steps in other zones
+--   At your pace      counters, by the time your own recent pace says is left
+--   Needs you         no map steps: activities, reputation, group content,
+--                     closest to done first
+-- Click routes the achievement on its own; right-click opens or tracks it.
+-------------------------------------------------------------------------------
+local PLAN_SECTIONS = {
+    {key = "here", label = "QUICK HERE"},
+    {key = "away", label = "QUICK ELSEWHERE"},
+    {key = "pace", label = "AT YOUR PACE"},
+    {key = "manual", label = "NEEDS YOU"},
+}
 
-    local list = W().VirtualList(page, 30, function(parent)
+-- per achievement: routed steps left, their rough seconds, and whether any is in this zone
+local function stepIndex()
+    local idx = {}
+    local stop = ns:ActiveStop()
+    for _, t in ipairs(ns.Tasks) do
+        if t.pts and not ns:IsDone(t) then
+            local a = (t.ach and ns:ResolveAch(t.ach)) or t.soloAch
+            if a then
+                local e = idx[a]
+                if not e then e = {steps = 0, secs = 0}; idx[a] = e end
+                e.steps = e.steps + 1
+                local k = ns.KIND[t.kind]
+                e.secs = e.secs + (t.work or (k and k.work) or 15) + 45 + (#t.pts - 1) * 30
+                if stop and t.stop == stop.key then e.here = true end
+            end
+        end
+    end
+    return idx
+end
+
+local function critProgress(id)
+    local n = GetAchievementNumCriteria and GetAchievementNumCriteria(id) or 0
+    if n == 0 then return nil end
+    if n == 1 then
+        local _, _, done, q, req = GetAchievementCriteriaInfo(id, 1)
+        if done then return 1 end
+        if type(req) == "number" and req > 1 and type(q) == "number" then return q / req, q, req end
+        return 0
+    end
+    local done = 0
+    for i = 1, n do
+        local _, _, d = GetAchievementCriteriaInfo(id, i)
+        if d then done = done + 1 end
+    end
+    return done / n, done, n
+end
+
+function X:PlanData()
+    local groups = self.dash or self:BuildDashboard()
+    local idx = stepIndex()
+    local secs = {here = {}, away = {}, pace = {}, manual = {}}
+    local done, total, routedSecs = 0, 0, 0
+    local rewardsOnly = ns.db.ui.planRewards
+    local seen = {}
+    for _, g in ipairs(groups) do
+        done, total = done + g.done, total + g.total
+        for _, m in ipairs(g.missing) do
+            if not seen[m.id] then
+                seen[m.id] = true
+                local reward = select(11, GetAchievementInfo(m.id))
+                reward = (type(reward) == "string" and reward ~= "") and reward or nil
+                if not rewardsOnly or reward then
+                    local pct, have, need = critProgress(m.id)
+                    local it = {id = m.id, name = m.name, points = m.points, group = g.name, reward = reward,
+                        pct = pct, have = have, need = need}
+                    local e = idx[m.id]
+                    local eta = self:Eta(m.id)
+                    if e then
+                        it.steps, it.secs = e.steps, e.secs
+                        routedSecs = routedSecs + e.secs
+                        local list = e.here and secs.here or secs.away
+                        list[#list + 1] = it
+                    elseif eta then
+                        it.secs = eta
+                        secs.pace[#secs.pace + 1] = it
+                    else
+                        secs.manual[#secs.manual + 1] = it
+                    end
+                end
+            end
+        end
+    end
+    local byTime = function(a, b)
+        if a.secs ~= b.secs then return a.secs < b.secs end
+        return a.name < b.name
+    end
+    table.sort(secs.here, byTime)
+    table.sort(secs.away, byTime)
+    table.sort(secs.pace, byTime)
+    table.sort(secs.manual, function(a, b)
+        local pa, pb = a.pct or 0, b.pct or 0
+        if pa ~= pb then return pa > pb end
+        return a.name < b.name
+    end)
+    local rows = {}
+    for _, s in ipairs(PLAN_SECTIONS) do
+        local list = secs[s.key]
+        if #list > 0 then
+            local folded = ns.db.ui.planFold and ns.db.ui.planFold[s.key]
+            rows[#rows + 1] = {section = s, count = #list, folded = folded}
+            if not folded then for _, it in ipairs(list) do rows[#rows + 1] = it end end
+        end
+    end
+    return rows, done, total, routedSecs
+end
+
+function X:CreatePlanTab()
+    local page = ns.UI.pages.plan
+    local Cc = C()
+    local head = W().Font(page, 13, Cc.text)
+    head:SetPoint("TOPLEFT", 10, -9)
+    self.planHead = head
+    local bar = W().ProgressBar(page, 3)
+    bar:SetPoint("TOPLEFT", 10, -28)
+    bar:SetPoint("TOPRIGHT", -10, -28)
+    self.planBar = bar
+    local sub = W().Font(page, 10, Cc.faint, nil, ns.FONT_NARROW)
+    sub:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -4)
+    self.planSub = sub
+    -- only achievements that give something (mount, title, pet, toy, decor)
+    local rew = W().Toggle(page, "Rewards only", 18, function() return ns.db.ui.planRewards end,
+        function() ns.db.ui.planRewards = not ns.db.ui.planRewards or nil; X:FillPlan() end)
+    rew:SetPoint("TOPRIGHT", -10, -5)
+    rew:Sync()
+    self.planRew = rew
+    local ab = W().Button(page, "Abundance", 76, 18, function() if ns.Abundance then ns.Abundance:Toggle() end end, "outline")
+    ab.label:SetFont(ns.FONT_NARROW, 11, "")
+    ab:SetPoint("TOPRIGHT", -10, -31)
+    sub:SetPoint("RIGHT", ab, "LEFT", -6, 0)
+    self.planAb = ab
+
+    local list = W().VirtualList(page, 34, function(parent)
         local r = CreateFrame("Button", nil, parent)
         r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         r.hl = r:CreateTexture(nil, "BACKGROUND")
         r.hl:SetAllPoints()
         r.hl:SetColorTexture(1, 1, 1, 0.05)
         r.hl:Hide()
+        r.head = W().Font(r, 10, Cc.accent)
+        r.head:SetPoint("BOTTOMLEFT", 4, 5)
         r.name = W().Font(r, 12, Cc.text)
         r.name:SetPoint("TOPLEFT", 6, -4)
-        r.name:SetPoint("RIGHT", r, "RIGHT", -96, 0)
-        r.count = W().Font(r, 11, Cc.gold, nil, ns.FONT_NARROW)
-        r.count:SetPoint("TOPRIGHT", -6, -4)
-        r.count:SetJustifyH("RIGHT")
-        r.bar = W().ProgressBar(r, 3)
-        r.bar:SetPoint("BOTTOMLEFT", 6, 5)
-        r.bar:SetPoint("BOTTOMRIGHT", -6, 5)
+        r.name:SetPoint("RIGHT", r, "RIGHT", -66, 0)
+        r.time = W().Font(r, 11, Cc.gold, nil, ns.FONT_NARROW)
+        r.time:SetPoint("TOPRIGHT", -6, -4)
+        r.time:SetJustifyH("RIGHT")
+        r.meta = W().Font(r, 10, Cc.dim, nil, ns.FONT_NARROW)
+        r.meta:SetPoint("TOPLEFT", r.name, "BOTTOMLEFT", 0, -3)
+        r.meta:SetPoint("RIGHT", r, "RIGHT", -66, 0)
+        r.bar = W().ProgressBar(r, 2)
+        r.bar:SetPoint("BOTTOMRIGHT", -6, 7)
+        r.bar:SetWidth(50)
         r:SetScript("OnEnter", function(self)
             self.hl:Show()
             local it = self.item
@@ -671,87 +896,117 @@ function X:CreateProgressTab()
                 if link then GameTooltip:SetHyperlink(link) end
                 local eta = X:EtaText(it.id)
                 if eta then GameTooltip:AddLine(eta, 0.6, 0.85, 1) end
-                GameTooltip:AddLine("Click: route it in VAchieve", 0.45, 0.48, 0.55)
+                GameTooltip:AddLine(it.steps and "Click: route just this achievement" or "Click: put it in Focus (no map steps)", 0.25, 0.78, 0.94)
+                GameTooltip:AddLine("Right-click: open / track", 0.45, 0.48, 0.55)
+                GameTooltip:Show()
+            elseif it and it.section then
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                GameTooltip:AddLine(it.section.label, 1, 1, 1)
+                GameTooltip:AddLine("Click to fold / unfold.", 0.75, 0.78, 0.84)
                 GameTooltip:Show()
             end
         end)
         r:SetScript("OnLeave", function(self) self.hl:Hide(); GameTooltip:Hide() end)
-        r:SetScript("OnClick", function(self)
+        r:SetScript("OnClick", function(self, button)
             local it = self.item
             if not it then return end
-            if it.group then
-                X.pOpen[it.group.name] = not X.pOpen[it.group.name]
-                X:FillProgress(true)
-            elseif it.id then
-                X:RouteAchievement(it.id)
+            if it.section then
+                ns.db.ui.planFold = ns.db.ui.planFold or {}
+                ns.db.ui.planFold[it.section.key] = not ns.db.ui.planFold[it.section.key] or nil
+                X:FillPlan(true)
+                return
             end
+            if button == "RightButton" then
+                if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
+                MenuUtil.CreateContextMenu(self, function(_, root)
+                    root:CreateTitle(it.name)
+                    root:CreateButton("|cff40c8f0Route this achievement only|r", function() X:RouteAchievement(it.id) end)
+                    if ns.Abundance and ns.Abundance:Covers(it.id) then
+                        root:CreateButton("Abundance planner", function() ns.Abundance:Open() end)
+                    end
+                    if OpenAchievementFrameToAchievement then
+                        root:CreateButton("Open achievement", function() OpenAchievementFrameToAchievement(it.id) end)
+                    end
+                    if C_ContentTracking and C_ContentTracking.StartTracking and Enum.ContentTrackingType then
+                        root:CreateButton("Track in the quest list", function()
+                            pcall(C_ContentTracking.StartTracking, Enum.ContentTrackingType.Achievement, it.id)
+                        end)
+                    end
+                end)
+                return
+            end
+            if ns.Abundance and ns.Abundance:Covers(it.id) then ns.Abundance:Open() return end
+            X:RouteAchievement(it.id)
+            -- routed: show the route (without steps it lands in Focus on its own)
+            if it.steps and ns.UI then ns.UI:SelectTab("route") end
         end)
         return r
     end, function(r, it)
         r.item = it
         local Cc2 = C()
-        if it.group then
-            local g = it.group
-            local open = X.pOpen[g.name]
-            r.name:SetFont(ns.FONT, 12, "")
-            r.name:SetText((open and "|cff40c8f0- |r" or "|cff40c8f0+ |r") .. g.name)
-            r.count:SetText(string.format("%d/%d  |cff9aa1ad%d pts left|r", g.done, g.total, g.ptsLeft))
-            r.bar:Show()
-            r.bar:SetProgress(g.total > 0 and g.done / g.total or 0, g.done == g.total and Cc2.green or Cc2.accent)
+        if it.section then
+            r.hl:SetShown(false)
+            for _, k in ipairs({"name", "time", "meta", "bar"}) do r[k]:Hide() end
+            r.head:Show()
+            r.head:SetText((it.folded and "+ " or "- ") .. it.section.label .. "  |cff5f6672" .. it.count .. "|r")
+            return
+        end
+        r.head:Hide()
+        for _, k in ipairs({"name", "time", "meta"}) do r[k]:Show() end
+        r.name:SetText(it.name)
+        if it.secs then
+            r.time:SetText((it.steps and "" or "|cff9fd0ff") .. "~" .. ns.FormatTimeShort(it.secs) .. "|r")
         else
-            r.name:SetFont(ns.FONT_NARROW, 12, "")
-            r.name:SetText("     " .. it.name)
-            local eta = X:Eta(it.id)
-            r.count:SetText(eta and ("|cff9fd0ff~" .. ns.FormatTimeShort(eta) .. "|r") or ("|cff9aa1ad" .. (it.points or 0) .. "|r"))
+            r.time:SetText(it.pct and it.need and ("|cff9aa1ad" .. it.have .. "/" .. it.need .. "|r") or "")
+        end
+        local bits = {}
+        if it.steps then bits[#bits + 1] = it.steps .. (it.steps == 1 and " step" or " steps") end
+        if it.points and it.points > 0 then bits[#bits + 1] = it.points .. " pts" end
+        if it.reward then bits[#bits + 1] = "|cffffd24d" .. it.reward:gsub("^Reward: ", "") .. "|r" end
+        if not it.reward then bits[#bits + 1] = "|cff5f6672" .. it.group .. "|r" end
+        r.meta:SetText(table.concat(bits, "  ·  "))
+        if it.pct and it.pct > 0 then
+            r.bar:Show()
+            r.bar:SetProgress(it.pct, Cc2.accent)
+        else
             r.bar:Hide()
         end
     end)
-    list:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", -6, -10)
-    list:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -6, 10)
-    self.pList = list
+    list:SetPoint("TOPLEFT", sub, "BOTTOMLEFT", -4, -6)
+    list:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -6, 8)
+    self.planList = list
 end
 
-function X:FillProgress(keep)
-    if not self.pList then return end
-    local groups = self.dash or self:BuildDashboard()
-    local done, total, pts = 0, 0, 0
-    local rows = {}
-    for _, g in ipairs(groups) do
-        done, total, pts = done + g.done, total + g.total, pts + g.ptsLeft
-        rows[#rows + 1] = {group = g}
-        if self.pOpen[g.name] then
-            for _, m in ipairs(g.missing) do rows[#rows + 1] = m end
-        end
-    end
+function X:FillPlan(keep)
+    if not self.planList then return end
+    local rows, done, total, routed = self:PlanData()
     if total == 0 then
-        self.pBig:SetText("Midnight")
-        self.pSub:SetText("No achievement data yet. Open the achievement window once (or wait a few seconds after login) and this fills in.")
-        self.pBar:SetProgress(0)
+        self.planHead:SetText("Midnight")
+        self.planSub:SetText("No achievement data yet. Open the achievement window once and this fills in.")
+        self.planBar:SetProgress(0)
         self.dash = nil
-        self.pList:SetData({}, keep)
+        self.planList:SetData({}, keep)
         return
     end
-    local pct = total > 0 and floor(done / total * 100 + 0.5) or 0
-    self.pBig:SetText(string.format("Midnight  |cff40c8f0%d%%|r", pct))
-    local steps, secs, csecs, cn = self:HoursLeft()
-    self.pSub:SetText(string.format("%d of %d achievements done, %d points left.\n%d routed steps (~%s) + %d counters at your pace (~%s). Click a group to expand, an achievement to route it.",
-        done, total, pts, steps, ns.FormatTimeShort(secs), cn, ns.FormatTimeShort(csecs)))
-    self.pBar:SetProgress(total > 0 and done / total or 0, C().accent)
-    self.pList:SetData(rows, keep)
+    self.planHead:SetText(string.format("Midnight  |cff40c8f0%d%%|r  |cff9aa1ad%d left|r", floor(done / total * 100 + 0.5), total - done))
+    self.planBar:SetProgress(done / total, C().accent)
+    self.planSub:SetText(string.format("~%s of routed steps left. Click one to route it.", ns.FormatTimeShort(routed)))
+    self.planRew:Sync()
+    self.planList:SetData(rows, keep)
 end
 
 function X:EnsureTabs()
     if self.tabsBuilt or not (ns.UI and ns.UI.pages and ns.UI.pages.week) then return end
     self.tabsBuilt = true
     self:CreateWeekTab()
-    self:CreateProgressTab()
+    self:CreatePlanTab()
 end
 
 function X:OnTab(key)
     self:EnsureTabs()
-    if key == "progress" then
+    if key == "plan" then
         self.dash = nil -- rebuild on open
-        self:FillProgress()
+        self:FillPlan()
     elseif key == "week" then
         self:Refresh("week")
     end
@@ -763,8 +1018,8 @@ function X:Refresh(tab)
         self.weekTimers:SetText(string.format("Daily reset in |cffffffff%s|r   |   Weekly reset in |cffffffff%s|r",
             ns.FormatTime(secsToDaily() or 0), ns.FormatTime(secsToWeekly() or 0)))
         self.weekList:SetData(self:WeekData(), true)
-    elseif tab == "progress" then
-        self:FillProgress(true)
+    elseif tab == "plan" then
+        self:FillPlan(true)
     end
 end
 
@@ -801,6 +1056,8 @@ f:SetScript("OnEvent", function(_, ev, arg)
         C_Timer.After(5, function() X:SampleCounters() end)
     elseif ev == "ADDON_LOADED" and arg == "Blizzard_AchievementUI" then
         X:HookAchievementUI()
+    elseif ev == "ADDON_LOADED" and arg == "Krowi_AchievementFilter" then
+        X:HookKrowi()
     elseif ev == "ACHIEVEMENT_EARNED" then
         X:ResetCounters()
         X.dash = nil

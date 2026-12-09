@@ -2,6 +2,7 @@
 -- Loads right after Varuz_Forever.lua: other files use ns.newEdges / ns.placeEdges as they load.
 
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("Style") -- timed under /varuz perf deep
 
 -- Four white strips (top, bottom, left, right), recolored by the caller.
 local function newEdges(f, layer, sub)

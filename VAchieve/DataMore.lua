@@ -92,7 +92,9 @@ add{id="pt_kulzi", stop="zulaman", kind="quest", name="Loa: Kulzi", tldr="Amani'
 add{id="pt_wilama", stop="zulaman", kind="gated", name="Loa: Wila'ma", tldr="Reach Renown 8 with the Amani Tribe (unlocks automatically).", ach=TROLL, crit="Wila'ma"}
 add{id="pt_motamra", stop="zulaman", kind="gated", name="Loa: Mot'amra", tldr="Loot the Idol of Pestilence from the end chest of the Twilight Crypts delve.", ach=TROLL, crit="Mot'amra"}
 add{id="pt_puul", stop="zulaman", kind="grind", name="Loa: Puul", tldr="Fish open water in any Midnight zone for the Idol of Peril (~0.8% per cast).", ach=TROLL, crit="Puul"}
-add{id="pt_oe", stop="zulaman", kind="gated", name="Loa: Oe", tldr="Unlock Oe at the Altar of Blessings (no guide found yet; check the altar).", ach=TROLL, crit="Oe"}
+add{id="pt_oe", stop="zulaman", kind="gated", name="Loa: Oe", tldr="Kill the world boss Cragpine and loot the Idol of Growth (quest item), then use it.", ach=TROLL, crit="Oe"}
+-- routing Sacred Buffet Devotee (Alt-click) brings in the loa you still need
+for _, t in ipairs(T) do if t.ach == TROLL then t.alsoFor = 62121 end end
 
 -- Arcantina (map 2541). Enter with the Personal Key to the Arcantina toy, or the portal in Wayfarer's Rest (Silvermoon).
 local ARC = 2541
@@ -396,3 +398,212 @@ stopAchs("features", {
     62351, 62383, 63642, 63643, 63644, 62142, 62136, 42701, 42702, 62156, 62162, 62165, 42703,
     62177, 62183, 63454, 62403,
 })
+
+-------------------------------------------------------------------------------
+-- MORE ROUTABLE MIDNIGHT ACHIEVEMENTS (researched 7 Dec 2026: Wowhead
+-- comments, AllTheThings, HandyNotes_Midnight). Before this, Alt-clicking
+-- these in the achievement window had nothing to route.
+-------------------------------------------------------------------------------
+do
+    local E, SMC, ZA, H, VS, CI = 2395, 2393, 2437, 2413, 2405, 2512
+
+    -- one step per named criteria (explore areas, runestones...)
+    local function spots(prefix, stop, kind, ach, list, tldrFmt, extra)
+        for i, s in ipairs(list) do
+            local t = {id = prefix .. i, stop = stop, kind = kind, name = s[1],
+                tldr = tldrFmt:format(s[1]), pts = {{s[2], s[3], s[4]}}, ach = ach, crit = s[5] or s[1]}
+            for k, v in pairs(extra or {}) do t[k] = v end
+            add(t)
+        end
+    end
+
+    -- Explore <zone>: fly over each area (criteria = area name)
+    local EXPLORE = "Fly over %s until the map reveals it."
+    spots("ex_e", "eversong", "collect", 61855, {
+        {"Amani Pass", E, 54.03, 81.16}, {"Fairbreeze Village", E, 46.57, 43.26},
+        {"Sunstrider Isle", E, 42.91, 20.97}, {"Windrunner Spire", E, 36.80, 79.79},
+        {"Brightwing Estate", E, 62.96, 34.32}, {"Goldenmist Village", E, 39.36, 57.14},
+        {"Suncrown Village", E, 52.41, 61.87}, {"Tranquillien", E, 48.46, 63.39},
+        {"Silvermoon City", SMC, 50.0, 60.0},
+    }, EXPLORE)
+    spots("ex_z", "zulaman", "collect", 61856, {
+        {"Atal'Aman", ZA, 27.28, 24.20}, {"Temple of Akil'zon", ZA, 50.24, 76.42},
+        {"Temple of Jan'alai", ZA, 49.64, 24.58}, {"Witherbark Bluffs", ZA, 38.09, 27.84},
+        {"Maisara Deeps", ZA, 42.40, 44.15}, {"Amani'Zar Village", ZA, 45.63, 63.17},
+        {"Temple of Halazzi", ZA, 30.90, 31.61}, {"Den of Nalorakk", ZA, 31.13, 82.34},
+        {"Broken Throne", ZA, 28.48, 78.10}, {"Strait of Hexx'alor", ZA, 53.27, 54.06},
+    }, EXPLORE)
+    spots("ex_h", "harandar", "collect", 61520, {
+        {"Har'Kuai", H, 66.38, 26.92}, {"The Den of Echoes", H, 37.27, 46.91},
+        {"Fungara Village", H, 43.83, 64.29}, {"Vale of Mists", H, 61.84, 50.46},
+        {"Gloom Mire", H, 51.33, 67.80}, {"Har'alnor", H, 32.50, 65.93},
+        {"Blooming Lattice", H, 55.03, 29.66}, {"Har'mara", H, 36.52, 25.63},
+        {"Har'athir", H, 69.90, 51.98}, {"The Den", H, 51.12, 50.82},
+        {"The Grudge Pit", H, 70.60, 65.32}, {"The Blinding Bloom", H, 32.87, 76.32},
+        {"The Rift of Aln", H, 61.61, 58.93},
+    }, EXPLORE)
+    spots("ex_v", "voidstorm", "collect", 61857, {
+        {"Nexus-Point Antius", VS, 29.58, 53.58}, {"Shadowguard Point", VS, 37.75, 47.07},
+        {"Howling Ridge", VS, 51.78, 70.03}, {"Nexus-Point Mid'Ar", VS, 39.82, 83.32},
+        {"Obscurion Citadel", VS, 55.74, 77.01}, {"Stormarion Citadel", VS, 26.52, 67.09},
+        {"The Ingress", VS, 35.87, 57.89}, {"The Voidspire", VS, 51.41, 56.06},
+        {"Nexus-Point Xenas", VS, 64.00, 61.77},
+        -- the listed spot on the Slayer's Rise map misleads TomTom: go north from Master's Perch
+        {"Slayer's Rise", VS, 43.29, 70.29},
+    }, EXPLORE)
+    spots("ex_c", "coiled", "collect", 63640, {
+        {"Blistering Terrace", CI, 50.56, 35.33}, {"Gate of the Eastern Fang", CI, 46.45, 61.37},
+        {"Gate of the Serpent's Eye", CI, 46.68, 45.41}, {"Gnarldor Isle", CI, 63.12, 78.89},
+        {"Mlurkkr Mire", CI, 66.17, 39.35}, {"The Forum", CI, 26.66, 64.45},
+        {"The Serpent's Tail", CI, 52.53, 42.82}, {"The Whispering Marsh", CI, 67.58, 60.97},
+        {"Tokka's Landing", CI, 58.69, 50.16}, {"Wreck of Paku's Talon", CI, 70.60, 48.80},
+    }, EXPLORE)
+
+    -- The Highest Peaks (62057): five telescopes per zone, one achievement each.
+    -- The criteria have no names to match, so mark each telescope done (or
+    -- click it with the arrow on it: autoInteract advances the step).
+    local PEAK = "Click the purple telescope on the peak (some sit on low cliffs)."
+    local peaks = {
+        {62288, "eversong", E, {{42.98, 29.97}, {40.41, 10.10}, {37.41, 47.89}, {54.58, 51.01}, {50.19, 85.43}}},
+        -- (another list has 18.5, 70.5 for the first Zul'Aman telescope)
+        {62289, "zulaman", ZA, {{27.79, 70.01}, {53.02, 81.97}, {57.69, 21.23}, {24.63, 58.30}, {41.86, 41.64}}},
+        {62290, "harandar", H, {{69.17, 46.38}, {68.16, 25.97}, {49.41, 75.92}, {69.40, 63.39}, {53.49, 58.56}}},
+        {62291, "voidstorm", VS, {{39.68, 61.16}, {36.50, 44.30}, {55.46, 67.17}, {41.76, 70.22}, {37.81, 54.97}}},
+    }
+    for _, z in ipairs(peaks) do
+        for i, p in ipairs(z[4]) do
+            add{id = ("hp_%d_%d"):format(z[1], i), stop = z[2], kind = "collect", name = "Highest Peak telescope " .. i,
+                tldr = PEAK, pts = {{z[3], p[1], p[2]}}, ach = z[1],
+                note = "The Highest Peaks counts a zone at 5/5 only once every telescope there is clicked: if it shows 5/5 without the achievement, revisit them."}
+        end
+    end
+
+    -- Runestone Rush (61961): one runestone is up at a time (it rotates)
+    spots("rr_", "eversong", "event", 61961, {
+        {"Elrendar River Runestone", E, 47.36, 58.64}, {"Ath'ran Runestone", E, 39.13, 56.85},
+        {"Dawnstar Spire Runestone", E, 61.76, 61.72}, {"Sanctum of the Moon Runestone", E, 41.15, 73.81},
+        {"Sunstrider Isle Runestone", E, 40.46, 13.59},
+    }, "Defend the %s: turn in Latent Arcana to 100%%, then kill mobs / use objects until its named boss spawns and dies.",
+        {route = false, note = "Only one runestone is up at a time (they rotate; look for the runestone icon on the map). Needs the Runestone Rumbles questline done first. Pairs with The Party Must Go On's weekly 'Fortify the Runestones' quest."})
+
+    -- The Party Must Go On (62186): one faction per week at Saltheril's Haven
+    add{id = "party_start", stop = "eversong", kind = "quest", name = "The Party Must Go On: invitations",
+        tldr = "Silvermoon: Jonas Everdawn's quest, then Lord Saltheril's 'Party' quest at Saltheril's Haven.",
+        pts = {{SMC, 45.66, 62.58, "Jonas Everdawn: pick up the first party quest."},
+            {E, 42.68, 47.31, "Lord Saltheril: pick up the next quest, talk to the vendors, then come back."}},
+        ach = 62186, q = 91629}
+    local PARTY = "Lord Saltheril: choose %s for this week and use all three invitations on that faction's weekly quests."
+    for i, f in ipairs({"Blood Knights", "Magisters", "Farstriders", "Shades of the Row"}) do
+        add{id = "party_" .. i, stop = "eversong", kind = "gated", name = "Invite the " .. f, tldr = PARTY:format("the " .. f),
+            pts = {{E, 42.68, 47.31}}, ach = 62186, crit = f, after = 91629, afterName = "Lord Saltheril's party quest",
+            note = "One faction per week (4 weeks). Spending invitations on two factions in one week wastes the week."}
+    end
+
+    -- Zul'Aman
+    add{id = "za_violent", stop = "zulaman", kind = "grind", name = "A Most Violent Loa",
+        tldr = "Kill 100 Kapara and Kapara pups (anywhere in Zul'Aman; the pool by Feevra has plenty). Filo then spawns.",
+        pts = {{ZA, 32.32, 22.39}}, ach = 62267,
+        note = "Finish any Prey hunt first: Filo won't appear while one is active. Big Kapara can turn enraged and hit hard."}
+    add{id = "za_altarkeeper", stop = "zulaman", kind = "quest", name = "Altar of Blessings: Du'gal's quest",
+        tldr = "Unlock any lesser loa, then do Du'gal the Altar Keeper's quest at the Altar of Blessings.",
+        pts = {{ZA, 43.2, 69.2}}, ach = 62270}
+    add{id = "za_curious", stop = "zulaman", kind = "quest", name = "Amani Curious: unlock a loa",
+        tldr = "Unlock any one lesser loa. Quickest: Filo's storyline ('A Quiet Walk Interrupted') at Witherbark Bluffs, or Wila'ma at Amani Tribe renown 8.",
+        pts = {{ZA, 38.7, 23.8}}, ach = 62269,
+        note = "Every loa and how to unlock it: route The Penitent Troll."}
+
+    -- Harandar
+    add{id = "ha_paws", stop = "harandar", kind = "event", name = "No Time to Paws",
+        tldr = "World quest 'Claw Enforcement': ride the Swift Grimlynx, trample vermin to 15+ stacks of Predator's Pursuit, then finish the quest.",
+        pts = {{H, 52.9, 52.3}}, ach = 61219, wq = 92085,
+        note = "Do it solo: a group shares kill credit. If the buff drops, join a raid group to keep stacking without progressing the quest, then leave and finish."}
+    add{id = "ha_cradle", stop = "harandar", kind = "special", name = "From The Cradle to the Grave",
+        tldr = "Above The Den: fly straight up as high as you can until you're teleported.",
+        pts = {{H, 51.2, 53.7}}, ach = 61860}
+    add{id = "ha_strider", stop = "harandar", kind = "special", name = "\"Hold aggro, I got this\"",
+        tldr = "Let the Fungal Strider (big purple giant patrolling the rivers) kill you.",
+        pts = {{H, 58.4, 34.1}}, ach = 61917, note = "It patrols: also seen near 60.7, 32 and 47.8, 39.6."}
+
+    -- Voidstorm
+    add{id = "vs_lysikas", stop = "voidstorm", kind = "event", name = "Lysikas Would Be Proud",
+        tldr = "World quest 'Special Assignment: Precision Excision' with zero missed shots: aim at the feet (shots arc).",
+        pts = {{VS, 35.8, 70.4}}, ach = 62105, wq = 93438,
+        note = "No time limit: line up with the right mouse button and follow the dotted arc. One try per world-quest cycle."}
+    add{id = "vs_console", stop = "voidstorm", kind = "gated", name = "Staring Into The Void",
+        tldr = "Void Researcher Anomander's weekly 'Research Console: Exploring the Void' for Uncontaminated Void Samples; spend them at the Research Console.",
+        pts = {{VS, 52.6, 72.9}}, ach = 62385,
+        note = "Weekly-gated. The mount reward can arrive by mail after a zone change."}
+    local STORM = {VS, 26.52, 67.09}
+    add{id = "vs_storm_waves", stop = "voidstorm", kind = "event", name = "A Singular Problem",
+        tldr = "Stormarion Assault: hold out through all three waves.", pts = {STORM}, ach = 61913, route = false,
+        note = "Wave 1 sometimes doesn't count: repeat the event if so."}
+    add{id = "vs_storm_defenses", stop = "voidstorm", kind = "event", name = "Anchoring the Defense",
+        tldr = "Stormarion Assault: build one of each defense (Black Eye, Light Barrier, Shock Pylon, Shadowtrade Mercenary).",
+        pts = {STORM}, ach = 61912, route = false,
+        note = "Shadowtrade Mercenary needs Singularity renown 11. Doesn't count inside the Sunkiller Sanctum delve."}
+    add{id = "vs_storm_anchor", stop = "voidstorm", kind = "event", name = "Ninety Percent is Good Enough",
+        tldr = "Stormarion Assault: finish with the Singularity Anchor at 90% health or more.", pts = {STORM}, ach = 61922, route = false}
+    for _, t in ipairs(T) do
+        if t.id == "vs_thrill" then
+            -- the guide had no place for it: any high point works, this one is open sky
+            t.pts = {{VS, 67, 67, "Fly up high; when the Hungering Presence comes, dive slightly and circle (turn + strafe) for 60s."}}
+        end
+    end
+
+    -- Coiled Isle: It's Definitely Something (63382)
+    add{id = "ci_mother", stop = "coiled", kind = "event", name = "It's Definitely Something",
+        tldr = "During the Forum's Curse Surge (Looming Mutagenitor), get the gestation debuff and let it run out.",
+        pts = {{CI, 26.6, 64.6}}, ach = 63382, poi = {CI, 8936},
+        note = "Curse Surges rotate between five places every 45 min; the Forum has to be the active one (map Events tab). Holy priests: Spirit of Redemption can stop it counting."}
+
+    -- Silvermoon: Goal! (63343)
+    add{id = "sm_goal", stop = "eversong", kind = "special", name = "Goal!",
+        tldr = "Equip a Tabard of Participation (Richmond sells it), kick a Kickable Practice Ball from the center into a goal. Three goals.",
+        pts = {{SMC, 39.4, 59.2}}, ach = 63343, note = "The tabard must be equipped, not just transmogged. Each ball has a 1-minute cooldown."}
+
+    -- Abundance: the per-cave bonus achievements. A cave's step only shows
+    -- while its Abundant Harvest is up (caves rotate every 8 hours).
+    local caves = {
+        -- stop, map, x, y, areaPOI, crit index into each list below
+        {"zulaman", ZA, 31.6, 26.1, 8525, "Loaknit Den"},
+        {"eversong", E, 56.7, 65.8, 8528, "Watha'nan Crypts"},
+        {"voidstorm", VS, 38.9, 53.4, 8526, "Abundant Voidburrow"},
+        {"harandar", H, 66.2, 61.7, 8527, "Floaret Grotto"},
+    }
+    local function caveUp(self, t)
+        if not next(self.poiActive) then return true end -- not scanned yet
+        return self.poiActive[t.poi[2]] and true or false
+    end
+    local bonus = {
+        {62325, "Treasures Aplenty", "trigger the Treasure Dundun bonus (fill the bar to 10k in a busy run)", {112531, 112530, 112533, 112532}},
+        {62326, "Golden Opportunities", "trigger the Golden Glow bonus", {112535, 112534, 112537, 112536}},
+        {62329, "Squash the Competition", "trigger the Runaways bonus", {112539, 112538, 112541, 112540}},
+        {62330, "One Bite at a Time", "trigger the Gigantic Harvest bonus", {112543, 112542, 112545, 112544}},
+        {62331, "Drops of Prosperity", "trigger the Rain of Abundance bonus", {112547, 112546, 112549, 112548}},
+        {"artisan", "Artisan", "earn 250,000 Abundance here (lifetime)", {111422, 111421, 111424, 111423}},
+    }
+    local ARTISAN = {61938, 61937, 61940, 61939} -- Loaknit, Mausoloa, Loanite, Floaret
+    for ci, c in ipairs(caves) do
+        for _, b in ipairs(bonus) do
+            local ach = b[1] == "artisan" and ARTISAN[ci] or b[1]
+            add{id = ("ab_%s_%d"):format(tostring(b[1]), ci), stop = c[1], kind = b[1] == "artisan" and "grind" or "event",
+                name = ("%s: %s"):format(b[2], c[6]), tldr = ("Abundant Harvest at %s: %s."):format(c[6], b[3]),
+                pts = {{c[2], c[3], c[4]}}, ach = ach, crit = b[4][ci], poi = {c[2], c[5]}, gate = caveUp,
+                note = "Only while this cave's Abundant Harvest is up (rotates every 8 hours)."}
+        end
+        -- one-event achievements: any active cave works
+        for _, a in ipairs({
+            {62268, "Professionals Only", "harvest an Artisan node with a matching profession at 25+ (Cooking in Loaknit Den is easiest)"},
+            {62324, "Loa of all Trades", "score in all 5 categories in one event (needs a Shard of Dundun and a matching profession at 25)"},
+            {62333, "Harvester", "10,000 Materials Harvested in one event"},
+            {62336, "Contributor", "10,000 Materials Contributed in one event (pick up dropped orbs and deposit them)"},
+            {62337, "Professional", "10,000 from Basic Nodes in one event (~25 nodes)"},
+            {62338, "Artisan", "10,000 from Artisan Nodes in one event (4 nodes matching your profession)"},
+            {62340, "Investor", "10,000 from Large Orbs in one event (a big group helps)"},
+        }) do
+            add{id = ("ab_%d_%d"):format(a[1], ci), stop = c[1], kind = "event", name = ("%s: %s"):format(a[2], c[6]),
+                tldr = ("Abundant Harvest at %s: %s."):format(c[6], a[3]), pts = {{c[2], c[3], c[4]}}, ach = a[1],
+                poi = {c[2], c[5]}, gate = caveUp, note = "Any cave counts; this one shows while its Abundant Harvest is up."}
+        end
+    end
+end

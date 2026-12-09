@@ -3,6 +3,7 @@
 -- step, with the TLDR, distance and ETA underneath.
 -------------------------------------------------------------------------------
 local _, varuz = ...
+local CreateFrame, C_Timer = varuz.PerfScope("VAchieve Arrow") -- timed under /varuz perf deep
 varuz.VA = varuz.VA or {} -- VAchieve keeps its own table inside Varuz Forever
 local ns = varuz.VA
 
@@ -156,7 +157,8 @@ function Arrow:Update()
     if not d then
         self.arrow:Hide(); self.here:Hide(); self.hereAnim:Stop()
         if ppos and tpos then
-            self.dist:SetText("Different zone or continent")
+            local where = ns.WhereText(p[1])
+            self.dist:SetText(where and ("Go to " .. where .. " (no arrow from here)") or "Different zone or continent")
         else
             self.dist:SetText("Position unavailable here")
         end

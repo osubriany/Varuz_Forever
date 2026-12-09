@@ -11,6 +11,7 @@
 -- world quests the guide knows) aren't added twice.
 -------------------------------------------------------------------------------
 local _, varuz = ...
+local CreateFrame, C_Timer = varuz.PerfScope("VAchieve Completionist") -- timed under /varuz perf deep
 local ns = varuz.VA
 local X = {}
 ns.Completionist = X
@@ -134,6 +135,12 @@ end
 local lastSig = ""
 function X:Rebuild(force)
     if ns.Off() or not ns.db then return end
+    -- off, and none of its steps are in: nothing to do (a full re-index costs ~30 ms)
+    if not self:On() then
+        local any = false
+        for _, t in ipairs(ns.Tasks) do if t.extra then any = true break end end
+        if not any then lastSig = "" return end
+    end
     local list = {}
     if self:On() then
         local skip, seen = covered(), {}
@@ -209,7 +216,11 @@ f:SetScript("OnEvent", function(_, ev)
             "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD", "QUEST_POI_UPDATE"}) do
             pcall(f.RegisterEvent, f, e)
         end
-        C_Timer.After(3, function() X:Rebuild(true) end)
+        -- (window closed: when it opens instead)
+        C_Timer.After(3, function()
+            if not ns:InUse() then X.stale = true return end
+            X:Rebuild(true)
+        end)
         C_Timer.NewTicker(60, function()
             if not X:On() then return end
             if not ns:InUse() then X.stale = true return end

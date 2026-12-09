@@ -28,6 +28,7 @@
 -- changes out of combat; in a fight the slots just repaint.
 
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("BagWindow") -- timed under /varuz perf deep
 
 local function on() return ns.F("bagWindow") end
 local function db() VaruzForeverDB = VaruzForeverDB or {} return VaruzForeverDB end
@@ -503,6 +504,11 @@ function scan(bag, slot, info)
 				if text:find("Knowledge by %d") and text:find("^" .. COLLECT.use) then c.knowledge = true end
 				-- "Use: Collect 10 Hero Mistcrests." (crest packs and the like): opened with a click
 				if text:find("^" .. COLLECT.use .. " Collect %d") then c.opens = true end
+				-- "<Right Click to Open>", or a bag whose use opens it ("Use: Open the bag ...",
+				-- Rattling Bag o' Gold and the like, which the game doesn't flag as loot)
+				if text == (ITEM_OPENABLE or "<Right Click to Open>") then c.opens = true end
+				if text:find("^" .. COLLECT.use) and (text:find("%f[%a][Oo]pen") or text:find("%f[%a][Rr]ummage"))
+					and not text:lower():find("portal") and not text:lower():find("teleport") then c.opens = true end
 				if text:find(COLLECT.inSet) then c.inSet = true end
 				local track = text:match(COLLECT.track)
 				if track then c.track = track end
@@ -538,6 +544,19 @@ function scan(bag, slot, info)
 end
 end -- scan
 
+-- GearAdvisor's verdict: bound gear neither set needs (worse than the spares
+-- it keeps for that slot). Never a look you haven't collected, something to
+-- Learn, or a piece in an equipment set.
+function ns.BagGASell(info, c)
+	if not (c.sells and info.isBound and not c.newLook and not c.learn and not c.inSet) then return false end
+	local GA = ns.GearAdvisor
+	if not (GA and GA.Verdict and info.hyperlink) then return false end
+	-- bag items have their verdict from the solve; bank items get the same rules
+	local ok, keep = pcall(GA.Verdict, info.hyperlink)
+	if ok and keep == nil and GA.ExtraVerdict then ok, keep = pcall(GA.ExtraVerdict, info.hyperlink) end
+	return ok and keep == false
+end
+
 -- Where a weapon or armor piece goes, once its tooltip is read:
 --   Upgrades (beats what you wear and you can use it), else
 --   Warband (Warbound until equipped), Crafted, BoE (unbound), else Gear.
@@ -549,7 +568,7 @@ local function gearGroup(bag, slot, info)
 	-- an appearance you haven't collected or something to Learn
 	if c.sells and not c.newLook and not c.learn and not c.inSet then
 		local verdict = ns.Vendor and ns.Vendor.Verdict and ns.Vendor.Verdict(bag, slot)
-		if verdict == "vendor"
+		if verdict == "vendor" or ns.BagGASell(info, c)
 			or (info.isBound and ns.BagLowerCopy and ns.BagLowerCopy(info.itemID, info.hyperlink, c)) then
 			return "Gear to sell", "Gear to sell"
 		end
@@ -659,6 +678,8 @@ local function setMarks(b, info)
 	if not toyMark and c.learn then toyMark = c.learn end
 	-- A lower-track copy of gear you also have at a higher item level: Sell.
 	local sellDup = not toyMark and c.sells and info.isBound and ns.BagLowerCopy and ns.BagLowerCopy(info.itemID, info.hyperlink, c)
+	-- or GearAdvisor says neither set needs it
+	if not sellDup and not toyMark and not (c.upgrade ~= nil and not c.red) and ns.BagGASell(info, c) then sellDup = true end
 	if sellDup then
 		toyMark = "sell"
 		m.coin:SetShown(not m.arrow:IsShown() and not m.ah:IsShown())

@@ -5,6 +5,7 @@
 -- as an addon action. The next mount is chosen ahead of the press.
 
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("Mounts") -- timed under /varuz perf deep
 
 local function plainString(v)
 	if ns.isSecret(v) or type(v) ~= "string" or v == "" then return nil end

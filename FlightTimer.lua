@@ -7,6 +7,7 @@
 -- Retail's flight map is FlightMapFrame: its pins get the time in their tooltip.
 
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("FlightTimer") -- timed under /varuz perf deep
 local isSecret = ns.isSecret
 local function plain(v) if isSecret(v) then return nil end return v end
 local function on() return ns.F("flightTimer") end

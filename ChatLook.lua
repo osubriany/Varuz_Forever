@@ -16,6 +16,7 @@
 -- background.
 
 local _, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("ChatLook") -- timed under /varuz perf deep
 
 local isSecret = ns.isSecret
 

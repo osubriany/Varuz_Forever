@@ -6,6 +6,7 @@
 -- new season's crests are picked up without a list of IDs; the newest of each
 -- tier wins.
 local _, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("BagCrests") -- timed under /varuz perf deep
 local isSecret, safe = ns.isSecret, ns.safe
 
 local TIERS = { "Adventurer", "Veteran", "Champion", "Hero", "Myth" }

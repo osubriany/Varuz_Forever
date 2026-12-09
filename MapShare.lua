@@ -10,6 +10,7 @@
 -- the send. The same set is not sent again before that timer is due.
 
 local _, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("MapShare") -- timed under /varuz perf deep
 
 local PREFIX = "VaruzF"
 local EVERY = 15 * 60

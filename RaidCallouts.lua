@@ -12,6 +12,7 @@
 -- this one stays quiet (the window still opens).
 
 local ADDON, ns = ...
+local CreateFrame, C_Timer = ns.PerfScope("RaidCallouts") -- timed under /varuz perf deep
 local isSecret, safe = ns.isSecret, ns.safe
 local P = ns.P or "|cffb059ffVaruz|r: "
 
