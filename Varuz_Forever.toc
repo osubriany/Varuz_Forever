@@ -33,6 +33,7 @@ MapShare.lua
 MarkerWheel.lua
 RaidCallouts.lua
 Reminders.lua
+FightReport.lua
 Mounts.lua
 NpcKeys.lua
 Guild.lua
