@@ -173,6 +173,22 @@ local function parseDiff(desc)
     return "Normal"
 end
 
+-- A hunt from the table still in your quest log (finished or not). The table
+-- offers nothing new until it is turned in.
+function Prey:OpenHunt()
+    local known = ns.db and ns.db.preyQuests
+    if not known then return nil end
+    local now = time()
+    for id, q in pairs(known) do
+        if C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id) then
+            local ready = C_QuestLog.ReadyForTurnIn and C_QuestLog.ReadyForTurnIn(id)
+            return q.title, ready and true or false
+        elseif now - (q.at or 0) > 14 * 86400 then
+            known[id] = nil -- stale offer
+        end
+    end
+end
+
 Prey.hunts = {}
 function Prey:Scan()
     local pool = pinPool()
@@ -184,6 +200,11 @@ function Prey:Scan()
             local diff = parseDiff(pin.description)
             local hits = needsFor(pin.title, diff)
             list[#list + 1] = {pin = pin, title = pin.title, diff = diff, questID = pin.questID, hits = hits}
+            -- remembered, so an empty table later can name the hunt that blocks it
+            if ns.db then
+                ns.db.preyQuests = ns.db.preyQuests or {}
+                ns.db.preyQuests[pin.questID] = {title = pin.title, at = time()}
+            end
         end
     end
     local order = {Nightmare = 1, Hard = 2, Normal = 3}
@@ -369,14 +390,25 @@ function Prey:Render()
         if #h.hits > 0 then needed[#needed + 1] = h else other = other + 1 end
     end
     if #self.hunts == 0 then
-        self.sub:SetText("No targets on the table (a hunt may already be in progress).")
+        -- one target per unlocked difficulty per zone each week; Astalor sells
+        -- random hunts (Journey rank 2, 50 Anguish)
+        local open, ready = self:OpenHunt()
+        if open and ready then
+            self.sub:SetText("|cffffd24dTurn in " .. open .. " first.|r The table offers new targets once your finished hunt is handed in.")
+        elseif open then
+            self.sub:SetText("|cffffd24dHunt in progress: " .. open .. ".|r Finish and turn it in to get new targets.")
+        else
+            self.sub:SetText("Table empty. Turn in a finished Prey hunt if you have one; otherwise this week's targets are used (Astalor sells random hunts).")
+        end
+        self.sub:SetWordWrap(true)
+        self.sub:SetMaxLines(3)
     elseif #needed == 0 then
         self.sub:SetText(string.format("|cff5ce680None of the %d targets are needed.|r Pick for rewards.", #self.hunts))
     else
         self.sub:SetText(string.format("|cff5ce680%d|r of %d targets still count for achievements", #needed, #self.hunts))
     end
 
-    local y = -48
+    local y = (#self.hunts == 0) and -76 or -48 -- room for the 3-line empty note
     for i, h in ipairs(needed) do
         local r = rowFor(i)
         r.hunt = h

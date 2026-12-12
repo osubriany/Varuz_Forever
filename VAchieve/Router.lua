@@ -86,9 +86,25 @@ local function buildNodes(tasks)
     return nodes
 end
 
--- C[i][j]: seconds from node i's exit (i = 0 is the start) to node j's entry
-local function matrix(nodes, start)
+-- C[i][j]: seconds from node i's exit (i = 0 is the start) to node j's entry.
+-- Between re-plans the steps usually stay the same and only you move, so the
+-- table is kept per node set (key) and only row 0, your own, is redone.
+local matCache = {}
+local function signature(nodes)
+    local parts = {tostring(ns.db.opts.speed)}
+    for i, nd in ipairs(nodes) do parts[i + 1] = nd.task.id .. ":" .. nd.s end
+    return table.concat(parts, ",")
+end
+
+local function matrix(nodes, start, key)
     local n = #nodes
+    local sig = key and signature(nodes)
+    local hit = key and matCache[key]
+    if hit and hit.sig == sig then
+        local C, row = hit.C, hit.C[0]
+        for j = 1, n do row[j] = travelSec(start, nodes[j]) end
+        return C
+    end
     local C = {}
     for i = 0, n do
         local from = (i == 0) and start or nodes[i].exit
@@ -99,6 +115,7 @@ local function matrix(nodes, start)
         C[i] = row
         if i % 16 == 0 then check() end
     end
+    if key then matCache[key] = {sig = sig, C = C} end
     return C
 end
 
@@ -147,35 +164,56 @@ local function farthestInsertion(C, n, fixed)
     return r
 end
 
--- Exact for small n: DFS branch and bound
+-- Exact for small n: DFS branch and bound.
+--   * each row's neighbours are sorted once (nearest first, so the bound
+--     tightens early) instead of building and sorting a list at every node
+--   * lower bound: every step not yet visited still has to be entered, at no
+--     less than its cheapest way in
+--   * the greedy tour is the starting bound
 local function exact(C, n, fixed)
-    local best, bestCost = nil, huge
+    local nbr, minIn = {}, {}
+    for i = 0, n do
+        local row, l = C[i], {}
+        for j = 1, n do if j ~= i then l[#l + 1] = j end end
+        table.sort(l, function(a, b) return row[a] < row[b] end)
+        nbr[i] = l
+    end
+    local lb0 = 0
+    for j = 1, n do
+        local m = huge
+        for i = 0, n do
+            if i ~= j and C[i][j] < m then m = C[i][j] end
+        end
+        minIn[j] = m
+        lb0 = lb0 + m
+    end
+    local best = nearestNeighbour(C, n, fixed)
+    local bestCost = pathCost(C, best, n)
     local r, used = {}, {}
-    local function dfs(k, prev, cost)
-        if cost >= bestCost then return end
+    local function dfs(k, prev, cost, lb)
+        if cost + lb >= bestCost - 1e-6 then return end
         if k > n then
             bestCost = cost
             best = {}
             for i = 1, n do best[i] = r[i] end
             return
         end
-        -- try nearest first so the bound tightens early
-        local order = {}
-        local row = C[prev]
-        for j = 1, n do if not used[j] then order[#order + 1] = j end end
-        table.sort(order, function(a, b) return row[a] < row[b] end)
-        for _, j in ipairs(order) do
-            used[j], r[k] = true, j
-            dfs(k + 1, j, cost + row[j])
-            used[j] = nil
+        local row, l = C[prev], nbr[prev]
+        for m = 1, #l do
+            local j = l[m]
+            if not used[j] then
+                used[j], r[k] = true, j
+                dfs(k + 1, j, cost + row[j], lb - minIn[j])
+                used[j] = nil
+            end
         end
         if k <= 3 then check() end
     end
     if fixed then
         used[fixed], r[1] = true, fixed
-        dfs(2, fixed, C[0][fixed])
+        dfs(2, fixed, C[0][fixed], lb0 - minIn[fixed])
     else
-        dfs(1, 0, 0)
+        dfs(1, 0, 0, lb0)
     end
     return best, bestCost
 end
@@ -303,7 +341,9 @@ local function warmSeed(C, nodes, prevOrder, fixed)
 end
 
 -- Iterated local search with double-bridge kicks
-local function optimize(C, n, fixed, warm)
+-- early(r): called once with the first good tour, before the slower kicks,
+-- so a waiting window can show a route at once
+local function optimize(C, n, fixed, warm, early)
     if n == 0 then return {}, 0 end
     if n <= 9 then
         local r, c = exact(C, n, fixed)
@@ -330,6 +370,7 @@ local function optimize(C, n, fixed, warm)
         best, bestCost = r1, c1
         if c2 < c1 then best, bestCost = r2, c2 end
     end
+    if early then early(best) end
 
     local lo = fixed and 2 or 1
     if n - lo >= 4 then
@@ -370,10 +411,10 @@ end
 local function plan(nodes, start, opts)
     local n = #nodes
     if n == 0 then return {}, 0 end
-    local C = matrix(nodes, start)
+    local C = matrix(nodes, start, opts.key)
     local pinned = indexOf(nodes, opts.pinned)
     if pinned then
-        local r = optimize(C, n, pinned, warmSeed(C, nodes, opts.prevOrder, pinned))
+        local r = optimize(C, n, pinned, warmSeed(C, nodes, opts.prevOrder, pinned), opts.early)
         return r, pathCost(C, r, n)
     end
     if opts.lockOrder and opts.prevOrder then
@@ -383,7 +424,7 @@ local function plan(nodes, start, opts)
     end
     local nnr = nearestNeighbour(C, n, nil)
     local info = {nnCost = pathCost(C, nnr, n), nearest = nnr[1]}
-    local r, cost = optimize(C, n, nil, warmSeed(C, nodes, opts.prevOrder, nil))
+    local r, cost = optimize(C, n, nil, warmSeed(C, nodes, opts.prevOrder, nil), opts.early)
     -- Hysteresis: don't switch targets for a small gain
     local prev = indexOf(nodes, opts.prevFirst)
     if opts.hysteresis and prev and r[1] ~= prev then
@@ -401,6 +442,8 @@ end
 -- Driver
 -------------------------------------------------------------------------------
 local co
+local cur      -- the solve in progress: start, opts, stop, t0
+local finish   -- defined below Router:Start
 local driver = CreateFrame("Frame")
 driver:Hide()
 driver:SetScript("OnUpdate", function(self)
@@ -429,13 +472,14 @@ function Router:Start(tasks, start, stop)
         prevFirst = ns.route[1] and ns.route[1].task.id,
         hysteresis = ns.db.opts.hysteresis,
         lockOrder = ns.db.opts.lock,
+        key = "rest",
     }
     if #ns.route > 0 then
         opts.prevOrder = {}
         for i, nd in ipairs(ns.route) do opts.prevOrder[i] = nd.task.id end
     end
+    cur = {start = start, opts = opts, stop = stop, t0 = debugprofilestop()}
     co = coroutine.create(function()
-        local t0 = debugprofilestop()
         local nodes = buildNodes(tasks)
         check()
 
@@ -455,7 +499,7 @@ function Router:Start(tasks, start, stop)
             -- urgent steps get slotted right after it
             if #urgent > 0 then
                 local first = table.remove(ordered, 1)
-                local ru = plan(urgent, first.exit, {})
+                local ru = plan(urgent, first.exit, {key = "urgentAfterPin"})
                 local tail = ordered
                 ordered = {first}
                 for _, i in ipairs(ru) do ordered[#ordered + 1] = urgent[i] end
@@ -463,68 +507,86 @@ function Router:Start(tasks, start, stop)
             end
         else
             if #urgent > 0 then
-                local ru = plan(urgent, cursor, {})
+                local ru = plan(urgent, cursor, {key = "urgent"})
                 for _, i in ipairs(ru) do ordered[#ordered + 1] = urgent[i] end
                 cursor = ordered[#ordered].exit
                 opts.prevFirst = nil
+            end
+            -- nothing on screen yet (first plan, or the window just opened on
+            -- an empty route): show the first good order now, refine after
+            if #ns.route == 0 and #rest > 9 then
+                local head = #ordered
+                opts.early = function(r)
+                    local prov = {}
+                    for i = 1, head do prov[i] = ordered[i] end
+                    for _, i in ipairs(r) do prov[#prov + 1] = rest[i] end
+                    finish(prov, nodes, #urgent, nil, nil, true)
+                end
             end
             local rr, _, info = plan(rest, cursor, opts)
             restInfo, restNodes = info, rest
             for _, i in ipairs(rr) do ordered[#ordered + 1] = rest[i] end
         end
 
-        -- Legs, ETA, and comparison with the guide's own order
-        local cum, yards, pos = 0, 0, start
-        for _, nd in ipairs(ordered) do
-            nd.leg = travelSec(pos, nd)
-            nd.legYd = ns.Dist(pos, nd.entry)
-            nd.cum = cum + nd.leg
-            cum = nd.cum + nd.inner + nd.work
-            nd.done_at = cum
-            yards = yards + (nd.legYd or 0)
-            pos = nd.exit or pos
-        end
-        local guide = {}
-        for _, nd in ipairs(nodes) do guide[#guide + 1] = nd end
-        table.sort(guide, function(a, b) return a.task.index < b.task.index end)
-        local gcost, gpos = 0, start
-        for _, nd in ipairs(guide) do
-            gcost = gcost + travelSec(gpos, nd) + nd.inner + nd.work
-            gpos = nd.exit or gpos
-        end
-
-        -- one-line explanation of why the first step is first
-        local reason
-        local first = ordered[1]
-        if first then
-            if not start then
-                reason = "no position here, so steps follow the guide order"
-            elseif opts.pinned and first.task.id == opts.pinned then
-                reason = "you picked it"
-            elseif first.urgent then
-                reason = "it's live right now and won't wait"
-            elseif restInfo and restInfo.kept then
-                reason = "kept as your target (switching would save under 15s)"
-            elseif restInfo and restNodes and restInfo.nearest and restNodes[restInfo.nearest] == first then
-                reason = "closest open step" .. (first.legYd and (" (" .. ns.FormatDist(first.legYd) .. ")") or "")
-            elseif restInfo and restInfo.nnCost and restInfo.cost then
-                local gain = restInfo.nnCost - restInfo.cost
-                if gain >= 10 then
-                    reason = "not the closest, but the full loop is ~" .. ns.FormatTimeShort(gain) .. " faster this way"
-                else
-                    reason = "fastest overall loop from here"
-                end
-            end
-        end
-
-        local meta = {
-            reason = reason,
-            total = cum, travelYards = yards, count = #ordered,
-            guideTotal = gcost, urgent = #urgent, stop = stop,
-            ms = debugprofilestop() - t0, at = GetTime(), hasPos = start ~= nil,
-        }
-        ns:OnRouteReady(ordered, meta)
+        finish(ordered, nodes, #urgent, restInfo, restNodes, false)
     end)
     sliceStart = debugprofilestop()
     driver:Show()
+end
+
+-- Legs, ETA, comparison with the guide's own order, and the reason line;
+-- then hand the route over. provisional: an early answer, more to come.
+function finish(ordered, nodes, nUrgent, restInfo, restNodes, provisional)
+    local start, opts, stop, t0 = cur.start, cur.opts, cur.stop, cur.t0
+    local cum, yards, pos = 0, 0, start
+    for _, nd in ipairs(ordered) do
+        nd.leg = travelSec(pos, nd)
+        nd.legYd = ns.Dist(pos, nd.entry)
+        nd.cum = cum + nd.leg
+        cum = nd.cum + nd.inner + nd.work
+        nd.done_at = cum
+        yards = yards + (nd.legYd or 0)
+        pos = nd.exit or pos
+    end
+    local guide = {}
+    for _, nd in ipairs(nodes) do guide[#guide + 1] = nd end
+    table.sort(guide, function(a, b) return a.task.index < b.task.index end)
+    local gcost, gpos = 0, start
+    for _, nd in ipairs(guide) do
+        gcost = gcost + travelSec(gpos, nd) + nd.inner + nd.work
+        gpos = nd.exit or gpos
+    end
+
+    -- one-line explanation of why the first step is first
+    local reason
+    local first = ordered[1]
+    if first then
+        if not start then
+            reason = "no position here, so steps follow the guide order"
+        elseif opts.pinned and first.task.id == opts.pinned then
+            reason = "you picked it"
+        elseif first.urgent then
+            reason = "it's live right now and won't wait"
+        elseif restInfo and restInfo.kept then
+            reason = "kept as your target (switching would save under 15s)"
+        elseif restInfo and restNodes and restInfo.nearest and restNodes[restInfo.nearest] == first then
+            reason = "closest open step" .. (first.legYd and (" (" .. ns.FormatDist(first.legYd) .. ")") or "")
+        elseif restInfo and restInfo.nnCost and restInfo.cost then
+            local gain = restInfo.nnCost - restInfo.cost
+            if gain >= 10 then
+                reason = "not the closest, but the full loop is ~" .. ns.FormatTimeShort(gain) .. " faster this way"
+            else
+                reason = "fastest overall loop from here"
+            end
+        end
+    end
+
+    local meta = {
+        reason = reason,
+        total = cum, travelYards = yards, count = #ordered,
+        guideTotal = gcost, urgent = nUrgent, stop = stop,
+        ms = debugprofilestop() - t0, at = GetTime(), hasPos = start ~= nil,
+        provisional = provisional or nil,
+    }
+    ns:OnRouteReady(ordered, meta)
 end

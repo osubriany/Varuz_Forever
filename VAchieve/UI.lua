@@ -877,7 +877,7 @@ function UI:CreateRouteTab()
         spin = 0
         if not card.mini:IsShown() then return end
         local t, p = ns:Current()
-        local ppos, tpos = t and ns:PlayerPos(), t and ns:PointPos(p)
+        local ppos, tpos = t and ns:PlayerPos(), t and ns:PointPos(ns:NavPoint(p))
         local facing = ppos and tpos and ns.PlayerFacing()
         if facing then card.mini:SetRotation(ns.Bearing(ppos, tpos) - facing) end
     end)
@@ -930,7 +930,11 @@ function UI:CreateRouteTab()
     card.empty:SetPoint("RIGHT", card, "RIGHT", -16, 0)
     card.empty:SetWordWrap(true)
     card.empty:SetJustifyH("LEFT")
-    card.emptyBtn = Button(card, "Next zone", 100, 24, function() UI:NextZone() end, "primary")
+    card.emptyBtn = Button(card, "Next zone", 100, 24, function()
+        -- one achievement routed and nothing left of it here: back to the full route
+        if ns.cdb and ns.cdb.solo then ns:ClearSolo(); ns:InvalidateState(); ns:RequestSolve() return end
+        UI:NextZone()
+    end, "primary")
     card.emptyBtn:SetPoint("BOTTOMLEFT", 16, 14)
 
     -- Up next header
@@ -1058,7 +1062,7 @@ function UI:UpdateCard()
     local card = self.card
     local t, p, s = ns:Current()
     local show = t ~= nil
-    for _, k in ipairs({"icon", "now", "kind", "track", "name", "tldr", "detail", "bottom", "stripe", "reason"}) do
+    for _, k in ipairs({"icon", "now", "kind", "track", "name", "tldr", "ach", "detail", "bottom", "stripe", "reason"}) do
         card[k]:SetShown(show)
     end
     card.empty:SetShown(not show)
@@ -1106,10 +1110,35 @@ function UI:UpdateCard()
                 end
             end
             card.emptyIcon:SetTexture("Interface\\Icons\\Achievement_General")
-            card.empty:SetText(string.format("|cff5ce680%s is clear|r\n\n|cff9aa1ad%d event / gated / snoozed step%s wait in the Ongoing tab. The Week tab shows what's live.|r",
-                stop and stop.name or "this scope", waiting, waiting == 1 and "" or "s"))
+            local solo = ns.cdb and ns.cdb.solo
+            if solo then
+                -- routing one achievement: it's that achievement that has nothing
+                -- left here, not the zone
+                local _, aname = GetAchievementInfo(solo)
+                local set, left = ns:SoloSet() or {}, 0
+                for tk in pairs(set) do if not ns:IsDone(tk) then left = left + 1 end end
+                card.empty:SetText(string.format("|cff5ce680Nothing to do now for %s|r\n\n|cff9aa1ad%sFull route brings back everything else in %s.|r",
+                    aname or "this achievement",
+                    left > 0 and (left .. " of its step" .. (left == 1 and " waits" or "s wait") .. " on an event, a gate or a snooze (Ongoing tab). ") or "",
+                    stop and stop.name or "this zone"))
+                card.emptyBtn:SetLabel("Full route")
+            else
+                card.empty:SetText(string.format("|cff5ce680%s is clear|r\n\n|cff9aa1ad%d event / gated / snoozed step%s wait in the Ongoing tab. The Week tab shows what's live.|r",
+                    stop and stop.name or "this scope", waiting, waiting == 1 and "" or "s"))
+                card.emptyBtn:SetLabel("Next zone")
+            end
             card.emptyBtn:SetShown(true)
         end
+        -- button sits under the text; the card grows to fit long messages
+        local textBottom = max(54, 19 + (card.empty:GetStringHeight() or 0)) -- icon ends at 54
+        if card.emptyBtn:IsShown() then
+            card.emptyBtn:ClearAllPoints()
+            card.emptyBtn:SetPoint("TOPLEFT", card, "TOPLEFT", 16, -floor(textBottom + 10))
+            card:SetHeight(max(132, floor(textBottom + 10 + 24 + 14)))
+        else
+            card:SetHeight(max(132, floor(textBottom + 18)))
+        end
+        self:FitCompact()
         return
     end
 
@@ -1228,8 +1257,9 @@ function UI:TickCard()
     local card = self.card
     local t, p = ns:Current()
     if not t then return end
+    local hop = ns:TravelHop(p) -- (a portal on the way: distance and arrow to it)
     local ppos = ns:PlayerPos()
-    local tpos = ns:PointPos(p)
+    local tpos = ns:PointPos(hop or p)
     local d = ppos and tpos and ns.Dist(ppos, tpos)
     if not d then
         card.mini:Hide()
@@ -1265,7 +1295,7 @@ function UI:TickCard()
     local near = max(0, min(1, (d - 30) / 170))
     card.dist:SetTextColor(C.green[1] + (C.gold[1] - C.green[1]) * near,
         C.green[2] + (C.gold[2] - C.green[2]) * near, C.green[3] + (C.gold[3] - C.green[3]) * near)
-    card.dist:SetText(ns.FormatDist(d) .. "  |cff9aa1ad" .. ns.FormatTime(d / spd) .. "|r")
+    card.dist:SetText((hop and "|cff40c8f0next stop|r " or "") .. ns.FormatDist(d) .. "  |cff9aa1ad" .. ns.FormatTime(d / spd) .. "|r")
 end
 
 -------------------------------------------------------------------------------

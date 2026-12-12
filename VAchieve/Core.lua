@@ -846,6 +846,58 @@ end
 
 function ns:PointPos(p) return p and self:WorldPos(p[1], p[2], p[3]) end
 
+-- Travel hops: a step in another world (Voidstorm from Quel'Thalas) has no
+-- straight line to it. The game's own navigation routes what it super-tracks
+-- (VAchieve's map pin on the step, or the step's quest) through portals and
+-- boats; the arrow and the card follow its next stop. This list is only the
+-- fallback when the game has no route (map pin option off, something else
+-- super-tracked):
+--   to    the zone (and everything inside it) the door leads to
+--   map, x, y, text   the door
+ns.TRAVEL = {
+    { to = 2405, map = 2393, x = 35.28, y = 65.65,
+        text = "Take the Voidstorm portal in Silvermoon (west side, above the Gardens of Remembrance)." },
+    -- (after the Harandar campaign; guides disagree on the spot, check in game)
+    { to = 2413, map = 2393, x = 36.87, y = 68.22,
+        text = "Take the Harandar portal in Silvermoon's Gardens of Remembrance." },
+}
+-- the door to take for step point p, as a point {map, x, y, text}; nil when
+-- the step is reachable from here (or nothing is known)
+local gameHop = { hop = true, game = true }
+function ns:TravelHop(p)
+    local ppos, pmap = self:PlayerPos()
+    local tpos = self:PointPos(p)
+    if not (ppos and tpos) or ppos[1] == tpos[1] then return nil end
+    -- the game's next stop, while it's routing to our step (our pin, or the
+    -- step's quest)
+    local t = self:Current()
+    local ST = C_SuperTrack
+    local ours = ST and ((self.pinOwned and ST.IsSuperTrackingUserWaypoint and ST.IsSuperTrackingUserWaypoint())
+        or (t and t.q and ST.GetSuperTrackedQuestID and ST.GetSuperTrackedQuestID() == t.q))
+    local nextStop = (ST and ST.GetNextWaypointForMap) or (C_Navigation and C_Navigation.GetNextWaypointForMap)
+    if ours and nextStop and pmap then
+        local ok, x, y, text = pcall(nextStop, pmap)
+        if ok and type(x) == "number" and type(y) == "number" and not isSecret(x) and not isSecret(y) then
+            gameHop[1], gameHop[2], gameHop[3] = pmap, x * 100, y * 100
+            gameHop[4] = (type(text) == "string" and not isSecret(text) and text ~= "") and text or "Next stop on the game's route."
+            local hpos = self:PointPos(gameHop)
+            if hpos and hpos[1] == ppos[1] then return gameHop end
+        end
+    end
+    for _, h in ipairs(self.TRAVEL) do
+        local door = self:WorldPos(h.map, h.x, h.y)
+        local dest = self:WorldPos(h.to, 50, 50)
+        if door and dest and door[1] == ppos[1] and dest[1] == tpos[1] then
+            h.pt = h.pt or { h.map, h.x, h.y, h.text, hop = true }
+            return h.pt
+        end
+    end
+end
+-- where to point you for step point p: the door on the way, else p itself
+function ns:NavPoint(p)
+    return (p and self:TravelHop(p)) or p
+end
+
 local ppFrame, ppPos, ppMap, ppX, ppY = -1
 function ns:PlayerPos()
     local now = GetTime()
@@ -1249,6 +1301,8 @@ end
 local lastPinKey, tomtomUID
 function ns:UpdateWaypoint(force)
     local t, p = self:Current()
+    -- (the pin goes on the step itself, even in another world: the game's
+    -- navigation routes to it through portals, and the arrow follows that)
     local key = t and (t.id .. ":" .. self:Sub(t)) or nil
     if key == lastPinKey and not force then return end
     lastPinKey = key
@@ -1522,9 +1576,18 @@ function ns:OnTick(elapsed)
         if self:TimersExpired() then self.dirty = true end
         self:RecheckRouteState()
     end
+    -- Flying straight at the current target changes nothing: every other
+    -- order got at most "moved" closer, the planned one got that much closer.
+    local heading = false
+    local first = self.route[1]
+    if moved and moved > 30 and first and first.entry then
+        local d0 = self.Dist(self.lastSolvePos, first.entry)
+        local d1 = self.Dist(ppos, first.entry)
+        heading = d0 and d1 and (d0 - d1) >= moved * 0.85 or false
+    end
     if self.dirty
-        or (since > 6 and moved and moved > 120)
-        or (since > 30 and moved and moved > 30)
+        or (not heading and since > 6 and moved and moved > 120)
+        or (not heading and since > 30 and moved and moved > 30)
         or (ppos and not self.lastSolvePos and since > 2) then
         if since > 20 then self:InvalidateState() end
         self:RequestSolve()

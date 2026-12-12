@@ -70,12 +70,15 @@ Nameplates.lua
 VAchieve\Data.lua
 VAchieve\DataMore.lua
 VAchieve\DataExtra.lua
+VAchieve\DataGaps.lua
+VAchieve\Rarity.lua
 VAchieve\Core.lua
 VAchieve\Router.lua
 VAchieve\Arrow.lua
 VAchieve\UI.lua
 VAchieve\Prey.lua
 VAchieve\Extras.lua
+VAchieve\Goals.lua
 VAchieve\Helpers.lua
 VAchieve\Completionist.lua
 VAchieve\StoryData.lua

@@ -55,6 +55,24 @@ local function objectivesOf(questID)
 	return out
 end
 
+-- Quests the game lets you hand in from anywhere: flagged auto-complete, or
+-- ones it raised a "Click to complete" popup for (QUEST_AUTOCOMPLETE).
+local remoteDone = {}
+local function remoteTurnIn(questID, info)
+	if info and plain(info.isAutoComplete) == true then return true end
+	if remoteDone[questID] then return true end
+	if GetNumAutoQuestPopUps and GetAutoQuestPopUp then
+		for i = 1, (safe(GetNumAutoQuestPopUps) or 0) do
+			local id, kind = safe(GetAutoQuestPopUp, i)
+			if id == questID and kind == "COMPLETE" then return true end
+		end
+	end
+	return false
+end
+local function turnIn(questID)
+	if ShowQuestComplete then pcall(ShowQuestComplete, questID) end
+end
+
 local function isComplete(questID)
 	if C_QuestLog.ReadyForTurnIn and safe(C_QuestLog.ReadyForTurnIn, questID) == true then return true end
 	if C_QuestLog.IsComplete and safe(C_QuestLog.IsComplete, questID) == true then return true end
@@ -191,7 +209,7 @@ local function readLog()
 				local ready = isComplete(questID)
 				quests[#quests + 1] = {
 					index = i, questID = questID, title = title, level = level, ready = ready,
-					elite = isElite(questID, info), auto = plain(info.isAutoComplete) == true,
+					elite = isElite(questID, info), auto = ready and remoteTurnIn(questID, info),
 					timeLeft = questTimeLeft(questID),
 					objectives = objectivesOf(questID), dist = questDistance(questID),
 					here = plain(info.isOnMap) == true or plain(info.hasLocalPOI) == true or (header ~= nil and header == zoneName),
@@ -620,12 +638,33 @@ local function questRow(i)
 	r.title:SetWordWrap(false)
 	r.title:SetTextColor(1, 1, 1)
 	r.lines = {}
+	-- "Turn in" for quests the game lets you complete from here
+	r.turnIn = CreateFrame("Button", nil, r)
+	r.turnIn:SetSize(58, 16)
+	r.turnIn.bg = r.turnIn:CreateTexture(nil, "BACKGROUND")
+	r.turnIn.bg:SetAllPoints()
+	r.turnIn.bg:SetColorTexture(0.15, 0.45, 0.15, 0.85)
+	r.turnIn.text = font(r.turnIn:CreateFontString(nil, "OVERLAY"), 11)
+	r.turnIn.text:SetPoint("CENTER")
+	r.turnIn.text:SetText("Turn in")
+	r.turnIn:SetScript("OnClick", function(self)
+		local q = self:GetParent().quest
+		if q and q.questID then turnIn(q.questID) end
+	end)
+	r.turnIn:SetScript("OnEnter", function(self)
+		self.bg:SetColorTexture(0.2, 0.6, 0.2, 1)
+		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+		GameTooltip:AddLine("Complete this quest now (no need to go back)", 0.4, 1, 0.4)
+		GameTooltip:Show()
+	end)
+	r.turnIn:SetScript("OnLeave", function(self) self.bg:SetColorTexture(0.15, 0.45, 0.15, 0.85) GameTooltip:Hide() end)
+	r.turnIn:Hide()
 	r:SetScript("OnClick", function(self, button)
 		local q = self.quest
 		if not q or (q.questID or 0) < 0 then return end -- (an outdoor scenario step: not a quest)
 		if button == "RightButton" then openInLog(q)
 		elseif IsShiftKeyDown() then linkQuest(q)
-		elseif q.ready and q.auto and ShowQuestComplete then pcall(ShowQuestComplete, q.questID)
+		elseif q.ready and q.auto then turnIn(q.questID)
 		else toggleTrack(q) end
 	end)
 	r:SetScript("OnEnter", function(self)
@@ -745,7 +784,6 @@ refresh = function()
 					end
 					local left = timeText(q.timeLeft)
 					local extra = left and ("  |cff9aa1ad" .. left .. "|r") or ""
-					if q.ready and q.auto then extra = extra .. "  |cff66ff66click to complete|r" end
 					r.title:SetText(q.title .. extra)
 					local ly, shown, lineH = -Q(15), 0, Q(12)
 					-- A fixed width, so a long objective wraps and its real height is known.
@@ -771,8 +809,14 @@ refresh = function()
 						fs:SetWidth(lineW)
 						fs:SetText("|cff66ff66- Ready to turn in|r")
 						fs:Show()
-						ly = ly - lineH
+						if q.auto then
+							r.turnIn:ClearAllPoints()
+							r.turnIn:SetPoint("TOPRIGHT", r, "TOPRIGHT", -8, ly + 2)
+							r.turnIn:Show()
+						end
+						ly = ly - math.max(lineH, q.auto and 18 or 0)
 					end
+					if not (q.ready and q.auto) then r.turnIn:Hide() end
 					for j = shown + 1, #r.lines do r.lines[j]:Hide() end
 					local height = -ly + 4
 					r:SetHeight(height)
@@ -911,7 +955,9 @@ end
 
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
-ev:SetScript("OnEvent", function(_, event)
+ev:SetScript("OnEvent", function(_, event, arg1)
+	if event == "QUEST_AUTOCOMPLETE" and type(arg1) == "number" then remoteDone[arg1] = true end
+	if event == "QUEST_TURNED_IN" and type(arg1) == "number" then remoteDone[arg1] = nil end
 	if event == "PLAYER_LOGIN" then
 		applyFonts()
 		applyTrackerBg()

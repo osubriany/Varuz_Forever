@@ -147,6 +147,10 @@ local DEFAULT_PERMA = {
 	[6948] = true,   -- Hearthstone
 	[140192] = true, -- Dalaran Hearthstone
 	[110560] = true, -- Garrison Hearthstone
+	-- guild cloaks: Use: teleport to your capital
+	[63206] = true, [63207] = true, -- Wrap of Unity
+	[63352] = true, [63353] = true, -- Shroud of Cooperation
+	[65274] = true, [65360] = true, -- Cloak of Coordination
 }
 local function permaDB() db().bagPerma = db().bagPerma or {} return db().bagPerma end
 function ns.IsPerma(id)
@@ -510,6 +514,8 @@ function scan(bag, slot, info)
 				if text:find("^" .. COLLECT.use) and (text:find("%f[%a][Oo]pen") or text:find("%f[%a][Rr]ummage"))
 					and not text:lower():find("portal") and not text:lower():find("teleport") then c.opens = true end
 				if text:find(COLLECT.inSet) then c.inSet = true end
+				-- "Use: Teleports the caster to ..." (guild cloaks, rings...): never sold, kept in Perma
+				if text:find("^" .. COLLECT.use) and text:lower():find("teleport") then c.teleport = true end
 				local track = text:match(COLLECT.track)
 				if track then c.track = track end
 				if col and type(col.r) == "number" and not ns.isSecret(col.r)
@@ -548,6 +554,7 @@ end -- scan
 -- it keeps for that slot). Never a look you haven't collected, something to
 -- Learn, or a piece in an equipment set.
 function ns.BagGASell(info, c)
+	if c.teleport or ns.IsPerma(info.itemID) then return false end
 	if not (c.sells and info.isBound and not c.newLook and not c.learn and not c.inSet) then return false end
 	local GA = ns.GearAdvisor
 	if not (GA and GA.Verdict and info.hyperlink) then return false end
@@ -563,6 +570,8 @@ end
 -- Crafted wins over BoE: crafted gear stays together, bound or not.
 local function gearGroup(bag, slot, info)
 	local c = scan(bag, slot, info)
+	-- teleport gear lives in Perma unless you took it out (Alt-click)
+	if c.teleport and permaDB()[info.itemID] ~= false then return "General", "Perma" end
 	if c.upgrade ~= nil and not c.red then return "Upgrades", "Gear" end
 	-- the same test as the Sell badge, so the section and the badge agree; never
 	-- an appearance you haven't collected or something to Learn
@@ -677,7 +686,7 @@ local function setMarks(b, info)
 	end
 	if not toyMark and c.learn then toyMark = c.learn end
 	-- A lower-track copy of gear you also have at a higher item level: Sell.
-	local sellDup = not toyMark and c.sells and info.isBound and ns.BagLowerCopy and ns.BagLowerCopy(info.itemID, info.hyperlink, c)
+	local sellDup = not toyMark and c.sells and info.isBound and not c.teleport and not ns.IsPerma(id) and ns.BagLowerCopy and ns.BagLowerCopy(info.itemID, info.hyperlink, c)
 	-- or GearAdvisor says neither set needs it
 	if not sellDup and not toyMark and not (c.upgrade ~= nil and not c.red) and ns.BagGASell(info, c) then sellDup = true end
 	if sellDup then

@@ -140,11 +140,14 @@ function Arrow:Update()
     local t, p, s = ns:Current()
     if not t then self.frame:Hide(); return end
     local C = ns.C
+    local step = p
+    p = ns:NavPoint(p) -- (the portal first, when the step is in another world)
     local ppos = ns:PlayerPos()
     local tpos = ns:PointPos(p)
     local d = ppos and tpos and ns.Dist(ppos, tpos)
 
     local text = p[4] or t.tldr
+    if p.hop then text = "|cff40c8f0On the way:|r " .. text end
     self.title:SetText(text)
 
     local kind = ns.KIND[t.kind]
@@ -157,7 +160,7 @@ function Arrow:Update()
     if not d then
         self.arrow:Hide(); self.here:Hide(); self.hereAnim:Stop()
         if ppos and tpos then
-            local where = ns.WhereText(p[1])
+            local where = ns.WhereText(step[1])
             self.dist:SetText(where and ("Go to " .. where .. " (no arrow from here)") or "Different zone or continent")
         else
             self.dist:SetText("Position unavailable here")

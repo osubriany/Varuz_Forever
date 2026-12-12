@@ -147,6 +147,7 @@ local FEATURES = {
 	{ key = "defensiveReminder", short = "defensive before deadly hits", label = "Defensive before deadly abilities", desc = "Hunter. About 3 seconds before a boss ability the game's encounter timeline marks Deadly, a Survival of the Fittest icon shows beside your character with the seconds left (Aspect of the Turtle while Survival is on cooldown). Shift-drag to move the column. Test: /varuz remind timeline" },
 	{ key = "feignReminder", short = "Feign Death for poison/disease", label = "Feign Death for poisons and diseases", desc = "Hunter. While a poison or disease is on you and Feign Death is ready, its icon shows beside your character: with Emergency Salve, Feign Death clears them. Test: /varuz remind test" },
 	{ key = "potionReminder", short = "potion during Bloodlust", label = "Light's Potential during Bloodlust", desc = "While Bloodlust (or Heroism, Time Warp, Primal Rage, drums...) is on you, you carry Light's Potential, it is off cooldown and you have not drunk one, its icon shows beside your character" },
+	{ key = "brezReminder", short = "battle rez when someone dies", label = "Battle rez when someone is dead", desc = "While you or a group member is dead (not released) and a Druid, Death Knight, Warlock or Paladin in the group is alive, a battle rez icon shows beside your character with who died. In raids, Mythic+ and boss fights it shows the shared charges, or the time until the next one. Elsewhere it shows your own battle rez cooldown, or who can rez. Test: /varuz remind test" },
 	-- Bags & loot
 	{ key = "bagWindow", short = "one bag, sorted for you", label = "One bag window", desc = "All your bags in one window, sorted into sections: Junk; General (Perma, Quest, Toys, Container, Keys, Housing, Misc, Other); Gear (Gear, Crafted, Warband = Warbound until equipped, BoE); Prep (Food, Potions, Consumable); Profession (Cooking, Herb, Leather, Ores, Cloth..., Reagents, Recipes). Items work as in the normal bags. Alt-click an item to put it in Perma or take it out. Double-click a heading to fold it. At a banker the bank gets the same window, with a Bank / Warband button: right-click an item in your bags to move it to the side shown, or right-click a group name (Warband, Crafted...) to move all of it. Off while Baganator is loaded", conflict = "Baganator", reload = true },
 	{ key = "bagOrder", short = "slots as packed", label = "Bag order", desc = "Under One bag window. Each bag's own slots in the order the bag holds them, empty ones included, instead of sections. Alt+right-click marks an item Keep, Useful or Important; Restack packs those first", defaultOff = true },
@@ -660,7 +661,7 @@ local CATEGORIES = {
 		"markerWheel",
 		{ "raidCallouts", children = {}, button = { label = "Browse", click = function() if ns.RaidCallouts then ns.RaidCallouts.Toggle() end end } },
 		"guildRoster",
-		"defensiveReminder", "feignReminder", "potionReminder",
+		"defensiveReminder", "feignReminder", "potionReminder", "brezReminder",
 	} },
 	{ "Travel", {
 		{ "waypoint", children = { "waypointNavigator", "waypointSound", "waypointClear", "waypointAutoTrack", "waypointCombatFade", "waypointHideVAArrow" } },

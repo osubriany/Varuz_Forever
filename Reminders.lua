@@ -5,8 +5,14 @@
 --            cooldown, with the seconds left.
 --   feign    You have a poison or disease on you and Feign Death is ready
 --            (Emergency Salve clears them).
+--   brez     You or a group member is dead (not released) and a living Druid,
+--            Death Knight, Warlock or Paladin is in the group: the shared
+--            battle rez charges (raids, M+, encounters) or the recharge time;
+--            elsewhere your own battle rez cooldown, or who can rez.
 --   potion   Bloodlust (or Heroism, Time Warp, drums...) is on you, you carry
---            Light's Potential and it is off cooldown.
+--            Light's Potential and it is off cooldown. Auras are secret in
+--            combat, so a Bloodlust cast in the group (and your own potion
+--            drink) is remembered and used while they are.
 --
 -- 12.x secrets: in an encounter the timeline's icon flags and your debuffs'
 -- dispel types can be secret. Those never become Lua values here; they go
@@ -64,7 +70,39 @@ local function spellReady(id)
 	return not (active and not gcd)
 end
 
+-- Auras are secret in combat (12.x): the Bloodlust and potion buffs can't be
+-- read then. Casts can: yours always, a group member's when the game allows.
+-- So the casts are remembered and stand in while auras are hidden.
+local lustUntil, potionAt = 0, nil -- GetTime() Bloodlust (cast) ends; when you last drank
+local POTION_SPELL = { [POTION_BUFF] = true }
+local function learnPotionSpells()
+	if not (C_Item and C_Item.GetItemSpell) then return end
+	for _, id in ipairs(POTIONS) do
+		local _, sid = safe(C_Item.GetItemSpell, id)
+		if type(sid) == "number" and not isSecret(sid) then POTION_SPELL[sid] = true end
+	end
+end
+
+local function aurasHidden()
+	if C_Secrets and C_Secrets.ShouldAurasBeSecret then
+		local h = safe(C_Secrets.ShouldAurasBeSecret)
+		if isSecret(h) then return true end
+		if h ~= nil then return h and true or false end
+	end
+	return InCombatLockdown() and true or false
+end
+
+-- true / false, or nil when the game won't say (a secret aura)
+local function buffState(id)
+	if not (C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID) then return nil end
+	local ok, a = pcall(C_UnitAuras.GetPlayerAuraBySpellID, id)
+	if not ok or isSecret(a) then return nil end
+	return a ~= nil
+end
+
 local function potionReady()
+	-- drank one recently: potions are once per fight, and the cooldown can be secret
+	if potionAt and GetTime() - potionAt < 300 then return nil end
 	for _, id in ipairs(POTIONS) do
 		local n = C_Item and C_Item.GetItemCount and safe(C_Item.GetItemCount, id) or 0
 		if plain(n) and n > 0 then
@@ -78,10 +116,7 @@ local function potionReady()
 	return nil
 end
 
-local function hasBuff(id)
-	local a = C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID and safe(C_UnitAuras.GetPlayerAuraBySpellID, id)
-	return a ~= nil
-end
+local function hasBuff(id) return buffState(id) == true end
 
 local LUST_SET = {}
 for _, id in ipairs(LUST) do LUST_SET[id] = true end
@@ -89,12 +124,41 @@ local function lustUp()
 	for _, id in ipairs(LUST) do if hasBuff(id) then return true end end
 	-- (fallback: a scan, in case the by-id lookup is refused)
 	local get = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
-	if not get then return false end
-	for i = 1, 40 do
-		local a = safe(get, "player", i, "HELPFUL")
-		if not a then break end
-		local sid = plain(a.spellId)
-		if sid and LUST_SET[sid] then return true end
+	if get then
+		for i = 1, 40 do
+			local a = safe(get, "player", i, "HELPFUL")
+			if a == nil or isSecret(a) then break end
+			local sid = plain(a.spellId)
+			if sid and LUST_SET[sid] then return true end
+		end
+	end
+	-- auras readable and no Bloodlust: it's gone (or was never cast near you)
+	if not aurasHidden() then return false end
+	return GetTime() < lustUntil
+end
+
+-- the potion buff is on you (or you drank in the last 30 s while auras are hidden)
+local function potionBuffUp()
+	if hasBuff(POTION_BUFF) then return true end
+	if aurasHidden() and potionAt and GetTime() - potionAt < 30 then return true end
+	return false
+end
+
+local GROUP_UNIT = { "^player$", "^pet$", "^party%d+$", "^partypet%d+$", "^raid%d+$", "^raidpet%d+$" }
+local function groupUnit(u)
+	if type(u) ~= "string" or isSecret(u) then return false end
+	for _, pat in ipairs(GROUP_UNIT) do if u:find(pat) then return true end end
+	return false
+end
+local function onCast(unit, spellID)
+	if spellID == nil or isSecret(spellID) or not groupUnit(unit) then return false end
+	if LUST_SET[spellID] then
+		lustUntil = GetTime() + 40
+		return true
+	end
+	if unit == "player" and POTION_SPELL[spellID] then
+		potionAt = GetTime()
+		return true
 	end
 	return false
 end
@@ -147,7 +211,7 @@ local function makeLayer(f)
 	return l
 end
 
-local slots, order = {}, { "deadly", "feign", "potion" }
+local slots, order = {}, { "deadly", "brez", "feign", "potion" }
 local function makeSlot(key, edge)
 	local f = CreateFrame("Frame", nil, anchor)
 	f:SetSize(SIZE, SIZE)
@@ -322,11 +386,192 @@ end
 ---------------------------------------------------------------------------
 local function readPotion()
 	if not on("potionReminder") then return nil end
-	if not lustUp() or hasBuff(POTION_BUFF) then return nil end
+	if not lustUp() or potionBuffUp() then return nil end
 	local id = potionReady()
 	if not id then return nil end
 	local tex = C_Item and C_Item.GetItemIconByID and safe(C_Item.GetItemIconByID, id) or 134729
 	return { { tex, "Light's Potential", 1 } }
+end
+
+---------------------------------------------------------------------------
+-- Battle rez: someone in the group is dead and a battle rezzer is alive
+---------------------------------------------------------------------------
+local REBIRTH = 20484 -- its charges are the shared pool in raids, M+ and encounters
+local BREZ = { DRUID = 20484, DEATHKNIGHT = 61999, WARLOCK = 20707, PALADIN = 391054 }
+
+-- the tile: icon, label beside it, charge count on it, recharge swipe
+do
+	local f = CreateFrame("Frame", nil, anchor)
+	f:SetSize(SIZE, SIZE)
+	f:EnableMouse(false)
+	f.border = f:CreateTexture(nil, "BACKGROUND")
+	f.border:SetAllPoints()
+	f.border:SetColorTexture(0, 0, 0, 1)
+	f.icon = f:CreateTexture(nil, "ARTWORK")
+	f.icon:SetPoint("TOPLEFT", 1, -1)
+	f.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+	f.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+	f.cd = CreateFrame("Cooldown", nil, f, "CooldownFrameTemplate")
+	f.cd:SetAllPoints(f.icon)
+	f.cd:SetDrawEdge(false)
+	f.count = f:CreateFontString(nil, "OVERLAY")
+	f.count:SetFont(FONT, 16, "OUTLINE")
+	f.count:SetPoint("BOTTOMRIGHT", -2, 2)
+	f.text = f:CreateFontString(nil, "OVERLAY")
+	f.text:SetFont(FONT, 15, "OUTLINE")
+	f.text:SetPoint("LEFT", f, "RIGHT", 6, 0)
+	f:Hide()
+	slots.brez = f
+end
+
+local function unitDead(u)
+	if not UnitExists(u) then return false end
+	local dead = plain(UnitIsDeadOrGhost(u))
+	if not dead then return false end
+	return not plain(UnitIsGhost(u)) -- released: a battle rez can't reach them
+end
+
+local function groupUnits()
+	local list = { "player" }
+	if IsInRaid() then
+		list = {}
+		for i = 1, GetNumGroupMembers() do list[#list + 1] = "raid" .. i end
+	elseif IsInGroup() then
+		for i = 1, GetNumSubgroupMembers() do list[#list + 1] = "party" .. i end
+	end
+	return list
+end
+
+local function clock(s)
+	s = math.max(0, math.ceil(s))
+	if s >= 60 then return ("%d:%02d"):format(math.floor(s / 60), s % 60) end
+	return s .. "s"
+end
+
+-- Class and name can turn secret in combat (identity restrictions): remember
+-- them per unit while they're readable. The roster barely changes mid-fight.
+local classOf, nameOf = {}, {}
+local function unitClass(u)
+	local _, c = UnitClass(u)
+	c = plain(c)
+	if c then classOf[u] = c end
+	return classOf[u]
+end
+local function unitName(u)
+	local n = plain(UnitName(u))
+	if n then nameOf[u] = n end
+	return nameOf[u]
+end
+local function forgetRoster() wipe(classOf) wipe(nameOf) end
+local rosterStale = false
+
+-- what the tile shows, or nil
+-- 12.x secrets (warcraft.wiki.gg API pages): UnitIsDeadOrGhost, UnitIsGhost
+-- and UnitIsConnected are never secret. UnitClass / UnitName can be
+-- (identity restricted), so they're cached above. GetSpellCharges /
+-- GetSpellCooldown numbers are SecretWhenCooldownsRestricted; their isActive
+-- is NeverSecret. Secret numbers are never compared here: they go straight
+-- to SetText, and the swipe comes from a duration object.
+local function readBrez()
+	if not on("brezReminder") then return nil end
+	local dead, rezzers = {}, {}
+	for _, u in ipairs(groupUnits()) do
+		if UnitExists(u) and plain(UnitIsConnected(u)) ~= false then
+			if unitDead(u) then
+				dead[#dead + 1] = unitName(u) or false
+			else
+				local class = unitClass(u)
+				if class and BREZ[class] then rezzers[#rezzers + 1] = { unit = u, class = class } end
+			end
+		end
+	end
+	if #dead == 0 or #rezzers == 0 then return nil end
+	local who = dead[1] and (dead[1] .. (#dead > 1 and (" +" .. (#dead - 1)) or ""))
+		or (#dead .. " dead")
+	who = "|cffff6655" .. who .. "|r"
+
+	local mine = BREZ[unitClass("player") or ""]
+	local tex = ns.spellTexture(mine or REBIRTH, 136080)
+
+	-- raids, M+ and encounters: one shared pool, readable by anyone
+	local c = C_Spell and C_Spell.GetSpellCharges and safe(C_Spell.GetSpellCharges, REBIRTH)
+	if type(c) == "table" then
+		local n, start, dur = c.currentCharges, c.cooldownStartTime, c.cooldownDuration
+		if isSecret(n) or isSecret(start) or isSecret(dur) then
+			-- combat-secret: show the count as is, the game draws the timer
+			return { tex = tex, count = n, hasCount = true, secretCharges = true, label = "Battle rez  " .. who }
+		end
+		if n ~= nil then
+			local left = (start and dur and dur > 0) and (start + dur - GetTime()) or 0
+			if n > 0 then
+				return { tex = tex, count = n, hasCount = true, start = start, dur = dur,
+					label = ("Battle rez: |cff66ff66%d|r  %s"):format(n, who) }
+			end
+			return { tex = tex, count = 0, hasCount = true, start = start, dur = dur, faded = true,
+				label = ("Battle rez in |cffffd24d%s|r  %s"):format(clock(left), who) }
+		end
+	end
+
+	-- no shared pool: your own battle rez if you have one
+	if mine and known(mine) then
+		local info = C_Spell.GetSpellCooldown and safe(C_Spell.GetSpellCooldown, mine)
+		if type(info) == "table" then
+			local start, dur, active, gcd = info.startTime, info.duration, info.isActive, info.isOnGCD
+			if isSecret(start) or isSecret(dur) then
+				-- isActive / isOnGCD are never secret in 12.x
+				if active == true and not gcd then
+					return { tex = tex, faded = true, secretSpell = mine, label = "Battle rez on cooldown  " .. who }
+				end
+				return { tex = tex, label = "Battle rez |cff66ff66ready|r  " .. who }
+			end
+			local left = (start and dur and dur > 1.6) and (start + dur - GetTime()) or 0
+			if left > 0 then
+				return { tex = tex, start = start, dur = dur, faded = true,
+					label = ("Battle rez in |cffffd24d%s|r  %s"):format(clock(left), who) }
+			end
+		end
+		return { tex = tex, label = "Battle rez |cff66ff66ready|r  " .. who }
+	end
+
+	-- someone else can: name them (their cooldown can't be read)
+	local r = rezzers[1]
+	local rn = unitName(r.unit) or (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[r.class]) or r.class
+	local color = RAID_CLASS_COLORS and RAID_CLASS_COLORS[r.class]
+	if color then rn = color:WrapTextInColorCode(rn) end
+	return { tex = ns.spellTexture(BREZ[r.class], 136080),
+		label = ("Battle rez: %s%s  %s"):format(rn, #rezzers > 1 and (" +" .. (#rezzers - 1)) or "", who) }
+end
+
+local function showBrez(s)
+	local f = slots.brez
+	if s then
+		f.icon:SetTexture(s.tex)
+		f.icon:SetDesaturated(s.faded and true or false)
+		pcall(f.text.SetText, f.text, s.label or "")
+		f.text:SetTextColor(1, 0.85, 0.35)
+		-- (hasCount, never "count ~= nil": the count can be secret)
+		if not (s.hasCount and pcall(f.count.SetText, f.count, s.count)) then f.count:SetText("") end
+		-- secret numbers: the swipe and its countdown come from a duration object
+		local drew = false
+		local d
+		if s.secretCharges and C_Spell.GetSpellChargeDuration then
+			d = safe(C_Spell.GetSpellChargeDuration, REBIRTH)
+		elseif s.secretSpell and C_Spell.GetSpellCooldownDuration then
+			d = safe(C_Spell.GetSpellCooldownDuration, s.secretSpell, true)
+		end
+		if d and f.cd.SetCooldownFromDurationObject then
+			f.cd:SetHideCountdownNumbers(false)
+			drew = pcall(f.cd.SetCooldownFromDurationObject, f.cd, d, true)
+		end
+		if not drew then
+			f.cd:SetHideCountdownNumbers(true)
+			if s.start and s.dur and s.dur > 0 then f.cd:SetCooldown(s.start, s.dur) else f.cd:Clear() end
+		end
+	end
+	if (shown.brez or false) ~= (s and true or false) then
+		shown.brez = s and true or nil
+		layout()
+	end
 end
 
 ---------------------------------------------------------------------------
@@ -343,10 +588,13 @@ local function refresh(full)
 		show("deadly", { { ns.spellTexture(SOTF, 136094), ("%.1f"):format(left % LEAD), 1 } })
 		show("feign", { { ns.spellTexture(FEIGN, 132293), "Feign: poison", 1 } })
 		show("potion", { { C_Item.GetItemIconByID and C_Item.GetItemIconByID(POTIONS[1]) or 134729, "Light's Potential", 1 } })
+		showBrez({ tex = ns.spellTexture(REBIRTH, 136080), count = 1, hasCount = true,
+			label = "Battle rez: |cff66ff661|r  |cffff6655Test +1|r" })
 		return
 	end
 	show("deadly", readDeadly())
 	if full then
+		showBrez(readBrez())
 		show("feign", readFeign())
 		show("potion", readPotion())
 	end
@@ -362,20 +610,33 @@ ev:SetScript("OnUpdate", function(_, dt)
 	if not (full or tlBusy or shown.deadly or GetTime() < test + 0.2) then return end
 	refresh(full)
 end)
-ev:SetScript("OnEvent", function(_, event, unit)
-	if event == "PLAYER_LOGIN" then place() return end
+ev:SetScript("OnEvent", function(_, event, unit, _, spellID)
+	if event == "PLAYER_LOGIN" then place() learnPotionSpells() return end
+	if event == "UNIT_SPELLCAST_SUCCEEDED" then
+		if onCast(unit, spellID) then
+			dirty = true
+			-- Bloodlust from a cast ends on its own: drop the tile then
+			C_Timer.After(40.2, function() dirty = true end)
+		end
+		return
+	end
 	if event == "MODIFIER_STATE_CHANGED" or event == "PLAYER_REGEN_DISABLED" then
 		if event == "PLAYER_REGEN_DISABLED" then anchor:StopMovingOrSizing() end
 		setDrag(IsShiftKeyDown() and not InCombatLockdown())
 		return
 	end
 	if event == "ENCOUNTER_TIMELINE_EVENT_ADDED" then tlBusy = true return end
+	-- unit tokens shift when the roster changes: re-learn classes and names
+	-- (out of combat; in combat the cache keeps what it last could read)
+	if event == "GROUP_ROSTER_UPDATE" then rosterStale = true end
+	if rosterStale and not InCombatLockdown() then rosterStale = false forgetRoster() end
 	if event == "UNIT_AURA" and unit ~= "player" then return end
 	dirty = true
 end)
 for _, e in ipairs({ "PLAYER_LOGIN", "MODIFIER_STATE_CHANGED", "PLAYER_REGEN_DISABLED", "UNIT_AURA",
 	"SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_CHARGES", "BAG_UPDATE_COOLDOWN", "BAG_UPDATE_DELAYED",
-	"ENCOUNTER_TIMELINE_EVENT_ADDED", "PLAYER_ENTERING_WORLD" }) do
+	"ENCOUNTER_TIMELINE_EVENT_ADDED", "PLAYER_ENTERING_WORLD", "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED",
+	"UNIT_SPELLCAST_SUCCEEDED" }) do
 	pcall(ev.RegisterEvent, ev, e)
 end
 ns.OnFeatureChanged(function() dirty = true end)

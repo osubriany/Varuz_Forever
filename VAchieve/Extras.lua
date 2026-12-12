@@ -100,6 +100,13 @@ function X:WeekData()
     local rows = {}
     local function header(text) rows[#rows + 1] = {header = text} end
 
+    -- Holidays and other limited windows: live, or starting within 3 weeks
+    local evRows = self.EventRows and self:EventRows() or {}
+    if #evRows > 0 then
+        header("LIMITED TIME")
+        for _, r in ipairs(evRows) do rows[#rows + 1] = r end
+    end
+
     -- Up right now: timed steps that are live and still needed
     local live = {}
     for _, t in ipairs(ns.Tasks) do
@@ -556,6 +563,8 @@ function X:BuildDashboard()
     local groups, order, seen = {}, {}, {}
     local function add(groupName, id)
         if seen[id] then return end
+        local fac = ns.FactionOnly and ns.FactionOnly[id]
+        if fac and fac ~= UnitFactionGroup("player") then return end
         local _, name, points, done, _, _, _, _, flags, _, _, isGuild = GetAchievementInfo(id)
         if not name or isGuild then return end
         seen[id] = true
@@ -588,6 +597,24 @@ function X:BuildDashboard()
     -- anything VAchieve knows about that the category scan missed
     for _, s in ipairs(ns.Stops) do
         for _, id in ipairs(s.achs or {}) do add("Other Midnight", id) end
+    end
+    -- the master list: every Midnight-era achievement (patch 12.x, from the
+    -- rarity snapshot), wherever the game files it: professions, world PvP,
+    -- Training Grounds, pet battles, Talebound, housing, holidays...
+    if ns.Rarity then
+        local ids = {}
+        for id in pairs(ns.Rarity) do ids[#ids + 1] = id end
+        table.sort(ids)
+        for _, id in ipairs(ids) do
+            if not seen[id] then
+                local cat = GetAchievementCategory and GetAchievementCategory(id)
+                local r = cat and info[cat] and root(cat)
+                local gname = (r and info[r] and info[r].title) or "Other Midnight"
+                -- sub-groups worth telling apart (Pet Battles: Battle, Professions: Mining...)
+                if cat and r and cat ~= r and info[cat] then gname = gname .. ": " .. info[cat].title end
+                add(gname, id)
+            end
+        end
     end
     table.sort(order, function(a, b) return (a.total - a.done) > (b.total - b.done) end)
     for _, g in ipairs(order) do table.sort(g.missing, function(a, b) return a.name < b.name end) end
@@ -645,7 +672,7 @@ function X:CreateWeekTab()
         r.how:SetMaxLines(2)
         r:SetScript("OnEnter", function(self)
             if self.item and self.item.task then W().TaskTooltip(self, self.item.task) return end
-            if self.item and not self.item.weekly and not self.item.header
+            if self.item and not self.item.weekly and not self.item.achs and not self.item.header
                 and ((self.name.IsTruncated and self.name:IsTruncated()) or (self.how.IsTruncated and self.how:IsTruncated())) then
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                 GameTooltip:AddLine(self.item.name or self.item.text or "", 1, 1, 1, true)
@@ -653,12 +680,13 @@ function X:CreateWeekTab()
                 GameTooltip:Show()
                 return
             end
-            if self.item and self.item.weekly then
+            if self.item and (self.item.weekly or self.item.achs) then
+                local achs = self.item.weekly and self.item.weekly.achs or self.item.achs
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                 GameTooltip:AddLine(self.item.name, 1, 1, 1)
                 GameTooltip:AddLine(self.item.how, 0.8, 0.82, 0.86, true)
                 GameTooltip:AddLine(" ")
-                for _, a in ipairs(self.item.weekly.achs) do
+                for _, a in ipairs(achs) do
                     if not achDone(a) then
                         local cur, tot = ns:AchProgress(a)
                         GameTooltip:AddLine(string.format("%s  |cff9aa1ad%d/%d|r", achName(a), cur or 0, tot or 0), 0.45, 0.78, 0.95)
@@ -666,7 +694,9 @@ function X:CreateWeekTab()
                 end
                 GameTooltip:AddLine(" ")
                 GameTooltip:AddLine("Click: load these steps into the guide", 0.45, 0.48, 0.55)
-                GameTooltip:AddLine("Right-click: mark done / not done this week", 0.45, 0.48, 0.55)
+                if self.item.weekly then
+                    GameTooltip:AddLine("Right-click: mark done / not done this week", 0.45, 0.48, 0.55)
+                end
                 GameTooltip:Show()
             end
         end)
@@ -690,6 +720,12 @@ function X:CreateWeekTab()
                     if id and not achDone(id) then X:RouteAchievement(id) return end
                 end
                 ns:Print(it.name .. ": nothing left to route.")
+            elseif it.achs then
+                -- a limited-time event: route its first unfinished achievement
+                for _, a in ipairs(it.achs) do
+                    local id = ns:ResolveAch(a)
+                    if id and not achDone(id) then X:RouteAchievement(id) return end
+                end
             elseif it.abundance and btn ~= "RightButton" and ns.Abundance then ns.Abundance:Open()
             elseif it.task then
                 if btn == "RightButton" then W().TaskMenu(self, it.task) return end
@@ -739,11 +775,15 @@ end
 -- Click routes the achievement on its own; right-click opens or tracks it.
 -------------------------------------------------------------------------------
 local PLAN_SECTIONS = {
+    {key = "easy", label = "EASY PICKS"},
+    {key = "long", label = "START NOW: LONG LEAD"},
     {key = "here", label = "QUICK HERE"},
     {key = "away", label = "QUICK ELSEWHERE"},
     {key = "pace", label = "AT YOUR PACE"},
     {key = "manual", label = "NEEDS YOU"},
 }
+
+local EASY_PICKS = 8
 
 -- per achievement: routed steps left, their rough seconds, and whether any is in this zone
 local function stepIndex()
@@ -785,7 +825,7 @@ end
 function X:PlanData()
     local groups = self.dash or self:BuildDashboard()
     local idx = stepIndex()
-    local secs = {here = {}, away = {}, pace = {}, manual = {}}
+    local secs = {easy = {}, long = {}, here = {}, away = {}, pace = {}, manual = {}}
     local done, total, routedSecs = 0, 0, 0
     local rewardsOnly = ns.db.ui.planRewards
     local seen = {}
@@ -829,6 +869,44 @@ function X:PlanData()
         if pa ~= pb then return pa > pb end
         return a.name < b.name
     end)
+    -- Easy picks: the ones most players already have (Data for Azeroth
+    -- snapshot), nudged up when you're part-way or VAchieve can route them
+    local rar = ns.Rarity or {}
+    local cand = {}
+    for _, key in ipairs({"here", "away", "pace", "manual"}) do
+        for _, it in ipairs(secs[key]) do
+            local r = rar[it.id]
+            if r and r >= 1 then
+                it.easyScore = r + (it.pct or 0) * 25 + (it.steps and 5 or 0)
+                cand[#cand + 1] = it
+            end
+        end
+    end
+    table.sort(cand, function(a, b)
+        if a.easyScore ~= b.easyScore then return a.easyScore > b.easyScore end
+        return a.name < b.name
+    end)
+    for i = 1, math.min(EASY_PICKS, #cand) do secs.easy[i] = cand[i] end
+    -- Start now: gated by weekly resets, the most resets left first. These
+    -- set the calendar for "every achievement", so start them early.
+    if ns.LongLead and self.ResetsLeft then
+        local byId = {}
+        for _, key in ipairs({"here", "away", "pace", "manual"}) do
+            for _, it in ipairs(secs[key]) do byId[it.id] = it end
+        end
+        for _, e in ipairs(ns.LongLead) do
+            local it = byId[e[1]]
+            local n = it and self:ResetsLeft(e)
+            if n then
+                it.resets, it.resetWhy = n, e.why
+                secs.long[#secs.long + 1] = it
+            end
+        end
+        table.sort(secs.long, function(a, b)
+            if a.resets ~= b.resets then return a.resets > b.resets end
+            return a.name < b.name
+        end)
+    end
     local rows = {}
     for _, s in ipairs(PLAN_SECTIONS) do
         local list = secs[s.key]
@@ -896,6 +974,20 @@ function X:CreatePlanTab()
                 if link then GameTooltip:SetHyperlink(link) end
                 local eta = X:EtaText(it.id)
                 if eta then GameTooltip:AddLine(eta, 0.6, 0.85, 1) end
+                local how = ns.AchNotes and ns.AchNotes[it.id]
+                if how then GameTooltip:AddLine("How: " .. how, 1, 0.82, 0.3, true) end
+                if it.resets then
+                    GameTooltip:AddLine(string.format("At least %d weekly reset%s left: %s", it.resets, it.resets == 1 and "" or "s", it.resetWhy or ""), 1, 0.65, 0.3, true)
+                end
+                local evTag = X.EventTag and X:EventTag(it.id)
+                if evTag then GameTooltip:AddLine(evTag) end
+                if ns.GroupText and ns.GroupText[it.id] then
+                    GameTooltip:AddLine("Group content: right-click for Premade Groups listing text", 0.6, 0.8, 1)
+                end
+                local r = ns.Rarity and ns.Rarity[it.id]
+                if r then
+                    GameTooltip:AddLine(string.format("%s%% of players have this (%s, %s)", r, ns.RaritySource or "?", ns.RarityDate or "?"), 0.55, 0.82, 0.55)
+                end
                 GameTooltip:AddLine(it.steps and "Click: route just this achievement" or "Click: put it in Focus (no map steps)", 0.25, 0.78, 0.94)
                 GameTooltip:AddLine("Right-click: open / track", 0.45, 0.48, 0.55)
                 GameTooltip:Show()
@@ -921,6 +1013,10 @@ function X:CreatePlanTab()
                 MenuUtil.CreateContextMenu(self, function(_, root)
                     root:CreateTitle(it.name)
                     root:CreateButton("|cff40c8f0Route this achievement only|r", function() X:RouteAchievement(it.id) end)
+                    local gt = ns.GroupText and ns.GroupText[it.id]
+                    if gt and X.ShowCopy then
+                        root:CreateButton("Premade group listing text", function() X:ShowCopy(it.name, gt) end)
+                    end
                     if ns.Abundance and ns.Abundance:Covers(it.id) then
                         root:CreateButton("Abundance planner", function() ns.Abundance:Open() end)
                     end
@@ -961,6 +1057,11 @@ function X:CreatePlanTab()
         end
         local bits = {}
         if it.steps then bits[#bits + 1] = it.steps .. (it.steps == 1 and " step" or " steps") end
+        if it.resets then bits[#bits + 1] = "|cffffd24d" .. it.resets .. (it.resets == 1 and " reset" or " resets") .. " left|r" end
+        local evTag = X.EventTag and X:EventTag(it.id)
+        if evTag then bits[#bits + 1] = evTag end
+        local rar = ns.Rarity and ns.Rarity[it.id]
+        if rar then bits[#bits + 1] = "|cff8fd18f" .. rar .. "% have it|r" end
         if it.points and it.points > 0 then bits[#bits + 1] = it.points .. " pts" end
         if it.reward then bits[#bits + 1] = "|cffffd24d" .. it.reward:gsub("^Reward: ", "") .. "|r" end
         if not it.reward then bits[#bits + 1] = "|cff5f6672" .. it.group .. "|r" end
