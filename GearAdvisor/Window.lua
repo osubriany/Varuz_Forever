@@ -1359,6 +1359,8 @@ function ns.GearCommand(arg)
 		GA.Loot.Status()
 	elseif arg == "lootalert" then
 		GA.LootAlertTest()
+	elseif arg == "toast" then
+		GA.ToastTest()
 	elseif arg:match("^equip") then
 		local m = arg:match("^equip%s+(%a+)")
 		equipBest((m == "aoe" or m == "st") and m or nil)

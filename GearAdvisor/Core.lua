@@ -1155,6 +1155,33 @@ function GA.MaxedGains(it)
 	return out, ("%d/%d"):format(it.upMax, it.upMax)
 end
 
+-- Like GA.GainForItem, but against what you're wearing rather than your best
+-- set (for your own new loot, which is already in your bags by the time it's
+-- scored). maxed: the item and every worn piece taken to the top of their tracks.
+function GA.GainVsWorn(it, mode, maxed)
+	local p, r = GA.Profile(), results[mode]
+	if not (p and r and r.worn and it and it.usable) then return nil end
+	local set = {}
+	for slot, w in pairs(r.worn) do set[slot] = maxed and GA.MaxedCopy(w) or w end
+	local item = maxed and GA.MaxedCopy(it) or it
+	local was = scoring
+	scoring = mode
+	local base = scoreSet(set)
+	local bestGain, bestSlot
+	if base > -math.huge then
+		for _, slot in ipairs(item.slots) do
+			local old = set[slot]
+			set[slot] = item
+			local s = scoreSet(set)
+			set[slot] = old
+			if s > -math.huge and (not bestGain or s - base > bestGain) then bestGain, bestSlot = s - base, slot end
+		end
+	end
+	scoring = was
+	if not bestGain then return nil end
+	return bestGain, bestSlot, bestGain / p.baseDps * 100
+end
+
 -- Why an item scores what it does in a slot of `mode`'s best set, against
 -- what that set has there now. A short list of "+0.8% Agility" style parts.
 function GA.Explain(it, slot, mode)

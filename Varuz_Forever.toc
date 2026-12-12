@@ -57,6 +57,7 @@ GearAdvisor\Loot.lua
 GearAdvisor\Window.lua
 GearAdvisor\Hooks.lua
 GearAdvisor\LootAlert.lua
+GearAdvisor\UpgradeToast.lua
 BagLearn.lua
 BagCrests.lua
 BagWindow.lua
