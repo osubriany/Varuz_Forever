@@ -400,6 +400,7 @@ local function readItem(link, tip)
 		it.flat = known.share * p.baseDps * scale
 		it.flatAoe = it.flat * (known.aoe or 1)
 		it.known = known.note
+		it.knownRank = known.rank
 	else
 		for _, text in ipairs(effectLines) do
 			local lower = text:lower()
@@ -883,7 +884,7 @@ local function solve(mode, wornSet, pool, upgraded)
 			elseif it.track and wornTrack[g] and it.track >= wornTrack[g] then why = "same upgrade track as what you wear: other combinations may need it"
 			elseif it.setID and TIER_SLOT[g] then why = "tier piece"
 			elseif it.emb then why = "embellished"
-			elseif it.known then why = it.known
+			elseif it.known and (it.knownRank == "S" or it.knownRank == "A") then why = it.known -- (lower tiers: their score already counts the effect)
 			elseif it.unknown then why = "has an effect GearAdvisor can't score: sim it" end
 			keep[it.link] = why or false
 		end
@@ -998,7 +999,7 @@ function GA.ExtraVerdict(link)
 			elseif it.track and r.wornTrack and r.wornTrack[g] and it.track >= r.wornTrack[g] then why = "same upgrade track as what you wear: other combinations may need it"
 			elseif it.setID and TIER_SLOT[g] then why = "tier piece"
 			elseif it.emb then why = "embellished"
-			elseif it.known then why = it.known
+			elseif it.known and (it.knownRank == "S" or it.knownRank == "A") then why = it.known -- (lower tiers: their score already counts the effect)
 			elseif it.unknown then why = "has an effect GearAdvisor can't score: sim it" end
 		end
 	end

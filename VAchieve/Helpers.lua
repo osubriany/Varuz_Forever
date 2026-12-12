@@ -899,6 +899,8 @@ function H:MarkCardDirty() self.cardDirty = true end
 
 function H:Evaluate()
     if not opt("contextCards") then Card:Hide(); return end
+    -- VAchieve hidden (window closed, no stand-alone arrow): no cards either
+    if not ns:InUse() then Card:Hide(); return end
     local now = GetTime()
     for _, p in ipairs(providers) do
         local ok, act = pcall(p.active)

@@ -1081,39 +1081,61 @@ end
 -- The game's own tracker. In the open world this list is the only quest
 -- display: the game's tracker is hidden (and kept invisible if the game
 -- shows it again). Inside a dungeon, delve, raid or scenario instance it
--- comes back for the instance's objectives, docked once below this list.
--- (Re-docking it every time the game moved it fought the game's own layout
--- and made it flicker, so nothing here reacts to it moving any more.)
+-- comes back for the instance's objectives where the game keeps it, and
+-- this list moves below it (anchored to the bottom of its contents, so it
+-- follows as the objectives grow). Moving the game's tracker instead fought
+-- Edit Mode: it sizes and places itself from its own anchor.
 ---------------------------------------------------------------------------
 local function blizzardWanted()
 	local inInstance, kind = IsInInstance()
 	return inInstance and (kind == "party" or kind == "raid" or kind == "scenario") or false
 end
 
+-- The game's tracker back under the game's control (an older version
+-- anchored it to this list; anchoring this list to it then would be a loop).
+local function releaseBlizzard(otf)
+	local _, rel = otf:GetPoint(1)
+	if rel ~= frame then return end
+	otf:ClearAllPoints()
+	if otf.ApplySystemAnchor then pcall(otf.ApplySystemAnchor, otf) end
+	if ManageFramePositions then pcall(ManageFramePositions) end
+end
+
+local listBelow = false -- this list is sitting under the game's tracker
 local function dockBlizzard()
 	local otf = _G.ObjectiveTrackerFrame
 	if not otf or not on() then return end
 	if not blizzardWanted() then
 		-- alpha is never blocked in a fight; Hide is, so only out of one
 		otf:SetAlpha(0)
-		if not InCombatLockdown() and otf:IsShown() then otf:Hide() end
+		if not InCombatLockdown() then
+			if otf:IsShown() then otf:Hide() end
+			if listBelow then listBelow = false place() refreshSoon() end
+		end
 		return
 	end
 	otf:SetAlpha(1)
 	if InCombatLockdown() then return end
 	if not otf:IsShown() then otf:Show() end
-	local want = frame:IsShown() and "BOTTOMRIGHT" or "TOPRIGHT"
-	local point, rel, relPoint = otf:GetPoint(1)
-	if point == "TOPRIGHT" and rel == frame and relPoint == want and otf:GetNumPoints() == 1 then return end
-	otf:ClearAllPoints()
-	otf:SetPoint("TOPRIGHT", frame, want, 0, -6)
+	releaseBlizzard(otf)
+	-- its background ends where its last section ends
+	local under = otf.NineSlice or otf
+	local _, rel = frame:GetPoint(1)
+	if listBelow and rel == under then return end
+	listBelow = true
+	frame:ClearAllPoints()
+	frame:SetPoint("TOPRIGHT", under, "BOTTOMRIGHT", 0, -4)
+	refreshSoon() -- (its height limit depends on where it now starts)
 end
 -- entering or leaving an instance, and after a fight (Hide waits for that)
 local dockEv = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_ENABLED", "SCENARIO_UPDATE" }) do
 	pcall(dockEv.RegisterEvent, dockEv, e)
 end
-dockEv:SetScript("OnEvent", function() C_Timer.After(0.2, dockBlizzard) end)
+dockEv:SetScript("OnEvent", function(_, event)
+	C_Timer.After(0.2, dockBlizzard)
+	if event == "PLAYER_ENTERING_WORLD" then refreshSoon() end
+end)
 -- if the game shows it again in the open world, it stays invisible (and is
 -- hidden on the next frame, out of a fight)
 local hookedShow = false
