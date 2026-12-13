@@ -155,6 +155,7 @@ local FEATURES = {
 	{ key = "sellJunk", short = "grays sold for you", label = "Sell junk at vendors", desc = "When you talk to a vendor, every gray item, and anything you marked as junk, that's worth something is sold for you (never Perma items), and chat says how much you got. They can be bought back from the vendor" },
 	{ key = "lootFeed", short = "loot beside you", label = "Loot beside you", desc = "What you loot shows left of your character for a few seconds (+3 Bismuth), fading in and out, with your coin too. More of the same item adds to its line. Quest items are gold with a !. Shift-drag a line to move them" },
 	{ key = "lootUpgradeAlert", short = "their drop, your upgrade", label = "Upgrade looted by someone else", desc = "In a dungeon or raid, when someone else in your group loots gear that would be an upgrade for you (GearAdvisor's scoring), a card pops up with the item, who got it, and how much it would add for you. Whisper asks them for it with the item linked (Shift-click to edit the message first). Drag a card to move them; they close after two minutes. Test: /varuz gear lootalert" },
+	{ key = "lootSummary", short = "what dropped, who got it", label = "Loot summary", desc = "After a dungeon or raid boss (and the Mythic+ chest) one window lists everything that dropped: who got it, every roll on it (Need, Off-spec, Transmog, Greed or Pass, and the number), a countdown while rolls are open, and who it's an upgrade for: your gain from GearAdvisor, and for the others the item level against what they wear (from inspecting them). If you got something that isn't an upgrade for you but is for someone else, it says who to trade it to. Opens by itself when loot drops; < > page through the last 15. /varuz loot, /varuz loot demo" },
 	{ key = "upgradeToast", short = "who just got an upgrade", label = "Upgrade toast", desc = "A flashy toast with the level-up sound when you, or someone in your party or raid, loots or wins an upgrade. Yours shows GearAdvisor's % against what you're wearing, both fully upgraded. Others are judged by item level once they've been inspected (out of combat, in range). Test: /varuz gear toast" },
 	{ key = "lootRollGain", short = "upgrade % on rolls", label = "Upgrade on loot rolls", desc = "When loot drops to roll on, the roll window says above the item name how much it would add for you (GearAdvisor's scoring, single target and AoE), or that it is not an upgrade" },
 	{ key = "fastLoot", short = "take it all at once", label = "Fast loot", desc = "When a loot window opens, everything in it is taken at once. The window stays only when your bags are full or an item needs you to confirm. Hold Shift while looting to get the normal window" },
@@ -656,7 +657,7 @@ local CATEGORIES = {
 	} },
 	{ "Bags & loot", {
 		{ "bagWindow", children = { "bagOrder" }, choosers = { "bagStacks", "bankStacks" } },
-		"sellJunk", "auctionSell", "lootFeed", "fastLoot", "upgradeToast", "lootUpgradeAlert", "lootRollGain",
+		"sellJunk", "auctionSell", "lootFeed", "fastLoot", "lootSummary", "upgradeToast", "lootUpgradeAlert", "lootRollGain",
 		{ "autoRepair", children = { "guildRepair" } },
 	} },
 	{ "Groups", {
@@ -1174,6 +1175,7 @@ ns.VaruzCommands = {
 	{ cmd = "/varuz waypoint", about = "Waypoint marker size and label distance: /varuz waypoint scale 1.2, /varuz waypoint near 60. /way x y [name] sets a map pin." },
 	{ cmd = "/varuz perf", about = "Which part of Varuz Forever was slowest since login (for stutter reports). /varuz perf reset clears it; /varuz perf deep times every part (for a stutter Varuz can't name)." },
 	{ cmd = "/varuz errors", about = "Show the last Lua errors from any addon, even with error pop-ups turned off." },
+	{ cmd = "/varuz loot", about = "Loot summary: what the last boss or chest dropped, who got it, every roll, and who it's an upgrade for. /varuz loot demo shows made-up drops." },
 	{ cmd = "/varuz report", about = "Fight report: the last boss or key graded, player by player. /varuz trends shows how you and the team are doing over time." },
 	{ cmd = "/varuz rc", about = "Raid callouts: every callout by raid, dungeon and boss, with a Test button. /rc turns them on or off." },
 	{ cmd = "/varuz ring", about = "Set up the radial ring: drag spells, mounts, macros and items onto it." },
@@ -1297,8 +1299,10 @@ SlashCmdList.VARUZFOREVER = function(msg)
 		end
 	elseif msg == "remind" or msg:match("^remind ") then
 		if ns.Reminders then ns.Reminders.Command(msg:match("^remind%s+(.+)$")) end
-	elseif msg == "report" or msg == "trends" then
-		if ns.FightReport then ns.FightReport.Command(msg) end
+	elseif msg == "report" or msg == "trends" or msg == "report demo" then
+		if ns.FightReport then ns.FightReport.Command(msg == "report demo" and "demo" or msg) end
+	elseif msg == "loot" or msg == "loot demo" then
+		if ns.LootSummary then ns.LootSummary.Command(msg == "loot demo" and "demo" or nil) end
 	elseif msg == "rc" or msg == "callouts" then
 		if ns.RaidCallouts then ns.RaidCallouts.Toggle() end
 	elseif msg == "ring" then

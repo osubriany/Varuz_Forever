@@ -33,6 +33,7 @@ MapShare.lua
 MarkerWheel.lua
 RaidCallouts.lua
 Reminders.lua
+FightTips.lua
 FightReport.lua
 Mounts.lua
 NpcKeys.lua
@@ -59,6 +60,7 @@ GearAdvisor\Window.lua
 GearAdvisor\Hooks.lua
 GearAdvisor\LootAlert.lua
 GearAdvisor\UpgradeToast.lua
+LootSummary.lua
 BagLearn.lua
 BagCrests.lua
 BagWindow.lua

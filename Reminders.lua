@@ -29,7 +29,8 @@ local function plain(v) if isSecret(v) then return nil end return v end
 local SIZE, GAP = 44, 6
 local OFFSET_X, OFFSET_Y = 130, 0
 local LEAD = 3            -- seconds before a deadly ability to show the defensive
-local POOL = 4            -- overlapping deadly events / secret debuffs drawn at once
+local POOL = 4            -- overlapping deadly events drawn at once
+local FEIGN_POOL = 20     -- debuffs checked in combat (each its own invisible-unless-poison layer)
 local FONT = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
 
 local SOTF, TURTLE, FEIGN = 264735, 186265, 5384
@@ -212,19 +213,19 @@ local function makeLayer(f)
 end
 
 local slots, order = {}, { "deadly", "brez", "feign", "potion" }
-local function makeSlot(key, edge)
+local function makeSlot(key, edge, pool)
 	local f = CreateFrame("Frame", nil, anchor)
 	f:SetSize(SIZE, SIZE)
 	f:EnableMouse(false)
 	f.layers = {}
-	for i = 1, POOL do f.layers[i] = makeLayer(f) end
+	for i = 1, pool or POOL do f.layers[i] = makeLayer(f) end
 	f.edge = edge
 	f:Hide()
 	slots[key] = f
 	return f
 end
 makeSlot("deadly", { 0.95, 0.15, 0.1 })
-makeSlot("feign", { 0.35, 0.85, 0.3 })
+makeSlot("feign", { 0.35, 0.85, 0.3 }, FEIGN_POOL)
 makeSlot("potion", { 1, 0.8, 0.2 })
 
 local shown = {}
@@ -350,10 +351,26 @@ local function makeDispelCurve()
 	if not ok or not c then return false end
 	pcall(c.SetType, c, Enum.LuaCurveType.Step)
 	for x = 0, 16 do
-		c:AddPoint(x, CreateColor(1, 1, 1, (x == POISON or x == DISEASE) and 1 or 0))
+		if not pcall(c.AddPoint, c, x, CreateColor(1, 1, 1, (x == POISON or x == DISEASE) and 1 or 0)) then return false end
 	end
 	dispelCurve = c
 	return c
+end
+
+-- /varuz remind debug: what the game gives for your debuffs (in combat too)
+local feignDebugUntil, feignDebugAt, feignDebugPass = 0, 0, false
+local function feignDebug(i, a, iid, color, err)
+	local now = GetTime()
+	if now > feignDebugUntil then return end
+	if i == 1 then
+		feignDebugPass = now - feignDebugAt >= 1
+		if feignDebugPass then feignDebugAt = now end
+	end
+	if not feignDebugPass then return end
+	local function s(v) if v == nil then return "nil" end return isSecret(v) and "secret" or tostring(v) end
+	print(("|cff66ccffVaruz Forever|r feign debug %s debuff %d: type %s, instance id %s, color %s, alpha %s%s"):format(
+		InCombatLockdown() and "(combat)" or "(no combat)", i, s(a.dispelName), isSecret(iid) and "secret" or (iid and "ok" or "nil"),
+		color and "yes" or "no", color and s(color.a) or "-", err and (", error: " .. tostring(err)) or ""))
 end
 
 local function readFeign()
@@ -368,10 +385,20 @@ local function readFeign()
 		local kind = a.dispelName
 		if not isSecret(kind) then
 			if kind == "Poison" or kind == "Disease" then sure = kind break end
+			if GetTime() < feignDebugUntil then feignDebug(i, a, a.auraInstanceID) end
 		else
-			local c, iid = makeDispelCurve(), plain(a.auraInstanceID)
-			local color = c and iid and C_UnitAuras.GetAuraDispelTypeColor and safe(C_UnitAuras.GetAuraDispelTypeColor, "player", iid, c)
-			if color and #(out or {}) < POOL then
+			-- the type is hidden in combat: the game turns it into the layer's
+			-- alpha (1 for poison/disease, 0 otherwise). The aura's instance id
+			-- may be hidden too: it goes to the game as it is.
+			local c, iid = makeDispelCurve(), a.auraInstanceID
+			local color, err
+			if c and iid ~= nil and C_UnitAuras.GetAuraDispelTypeColor then
+				local ok, r = pcall(C_UnitAuras.GetAuraDispelTypeColor, "player", iid, c)
+				if ok then color = r else err = r end
+			elseif not c then err = "no curve"
+			end
+			if GetTime() < feignDebugUntil then feignDebug(i, a, iid, color, err) end
+			if color and #(out or {}) < FEIGN_POOL then
 				out = out or {}
 				out[#out + 1] = { tex, "Feign Death", color.a }
 			end
@@ -651,6 +678,10 @@ function ns.Reminders.Command(arg)
 		if VaruzForeverDB then VaruzForeverDB.reminderPos = nil end
 		place()
 		print("|cff66ccffVaruz Forever|r: reminder icons moved back beside your character")
+	elseif arg == "debug" then
+		feignDebugUntil = GetTime() + 20
+		dirty = true
+		print("|cff66ccffVaruz Forever|r: for 20 s, each of your debuffs is described in chat once a second (get a poison on you, in combat and out)")
 	elseif arg == "timeline" then
 		-- a real timeline event flagged Deadly, 5 s out: the defensive shows for its last 3 s
 		if TL and TL.AddScriptEvent then
