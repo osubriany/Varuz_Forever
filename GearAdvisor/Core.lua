@@ -36,7 +36,50 @@ function GA.Profile()
 	local id = spec and GetSpecializationInfo and select(1, GetSpecializationInfo(spec))
 	local p = id and ns.GearAdvisorProfiles and ns.GearAdvisorProfiles[id]
 	if not p then return nil end
+	-- the two sets' names: "single-target"/"AoE", or the profile's (a healer: raid / Mythic+)
+	local mn = GA.MODE_NAME
+	if mn then
+		mn.st = p.modeNames and p.modeNames.st or "single-target"
+		mn.aoe = p.modeNames and p.modeNames.aoe or "AoE"
+	end
 	return p, id
+end
+
+-- The profile's main stat. Internally every item's main stat sits in `agi`
+-- and its weight in `w.agility`, whatever the stat is called.
+local PRIMARY_KEY = { agility = "AGILITY", intellect = "INTELLECT", strength = "STRENGTH" }
+local function primaryOf(p) return (p and p.primary) or "agility" end
+function GA.PrimaryName()
+	local w = primaryOf(GA.Profile())
+	return w:sub(1, 1):upper() .. w:sub(2)
+end
+-- short set tag for tooltips: "ST"/"AoE", or a healer's "Raid"/"M+"
+function GA.ShortMode(mode)
+	local p = GA.Profile()
+	if p and p.healer then return mode == "aoe" and "M+" or "Raid" end
+	return mode == "aoe" and "AoE" or "ST"
+end
+-- "DPS" or "HPS": what the percentages are of
+function GA.Throughput()
+	local p = GA.Profile()
+	return p and p.healer and "HPS" or "DPS"
+end
+
+-- /varuz gear weight overrides, per spec (DPS and HPS weights differ in
+-- scale). The old account-wide table was Beast Mastery's: it moves there.
+function GA.WeightOverrides(id, create)
+	local d = db()
+	local w = d.weights
+	if type(w) == "table" and (w.agility or w.mastery or w.crit or w.haste or w.vers or w.wdps) then
+		w = { [253] = w }
+		d.weights = w
+	end
+	if not id then return nil end
+	if create then
+		d.weights = d.weights or {}
+		d.weights[id] = d.weights[id] or {}
+	end
+	return d.weights and d.weights[id]
 end
 
 -- Weights in use: the profile's (single target or AoE), with any /varuz gear weight overrides.
@@ -45,12 +88,15 @@ local weightCache = {}
 function GA.Weights(mode)
 	mode = mode or scoring or (db().mode == "aoe" and "aoe" or "st")
 	if weightCache[mode] then return weightCache[mode] end
-	local p = GA.Profile()
+	local p, id = GA.Profile()
 	if not p then return nil end
 	local base = (mode == "aoe" and p.aoeWeights) or p.weights
-	local over = db().weights or {}
+	local over = GA.WeightOverrides(id) or {}
 	local w = {}
 	for k, v in pairs(base) do w[k] = over[k] or v end
+	local prim = primaryOf(p)
+	if prim ~= "agility" then w.agility = over[prim] or over.agility or base[prim] or base.agility or 0 end
+	w.wdps = w.wdps or 0
 	weightCache[mode] = w
 	return w
 end
@@ -58,12 +104,14 @@ end
 ---------------------------------------------------------------------------
 -- Slots
 ---------------------------------------------------------------------------
-local SLOTS = { 1, 2, 3, 15, 5, 9, 10, 6, 7, 8, 11, 12, 13, 14, 16 }
+local SLOTS = { 1, 2, 3, 15, 5, 9, 10, 6, 7, 8, 11, 12, 13, 14, 16, 17 }
 local SLOT_NAME = {
 	[1] = "Head", [2] = "Neck", [3] = "Shoulders", [15] = "Back", [5] = "Chest", [9] = "Wrist",
 	[10] = "Hands", [6] = "Waist", [7] = "Legs", [8] = "Feet", [11] = "Ring", [12] = "Ring",
-	[13] = "Trinket", [14] = "Trinket", [16] = "Weapon",
+	[13] = "Trinket", [14] = "Trinket", [16] = "Weapon", [17] = "Off hand",
 }
+-- a weapon in slot 16 that leaves no room for an off-hand
+local TWO_HAND = { INVTYPE_2HWEAPON = true, INVTYPE_RANGED = true, INVTYPE_RANGEDRIGHT = true }
 GA.SLOT_NAME = SLOT_NAME
 local LOC_SLOTS = {
 	INVTYPE_HEAD = { 1 }, INVTYPE_NECK = { 2 }, INVTYPE_SHOULDER = { 3 }, INVTYPE_CLOAK = { 15 },
@@ -72,6 +120,7 @@ local LOC_SLOTS = {
 	INVTYPE_FINGER = { 11, 12 }, INVTYPE_TRINKET = { 13, 14 },
 	INVTYPE_RANGED = { 16 }, INVTYPE_RANGEDRIGHT = { 16 }, INVTYPE_2HWEAPON = { 16 },
 	INVTYPE_WEAPON = { 16 }, INVTYPE_WEAPONMAINHAND = { 16 },
+	INVTYPE_HOLDABLE = { 17 }, INVTYPE_WEAPONOFFHAND = { 17 }, INVTYPE_SHIELD = { 17 },
 }
 local ARMOR_SLOT = { [1] = true, [3] = true, [5] = true, [9] = true, [10] = true, [6] = true, [7] = true, [8] = true }
 local TIER_SLOT = { [1] = true, [3] = true, [5] = true, [10] = true, [7] = true }
@@ -85,16 +134,32 @@ local CR = {
 	mastery = CR_MASTERY or 26, vers = CR_VERSATILITY_DAMAGE_DONE or 29,
 }
 local SECONDARY = { "crit", "haste", "mastery", "vers" }
-local STAT_WORD = {
-	{ "critical strike", "crit" }, { "haste", "haste" }, { "mastery", "mastery" },
-	{ "versatility", "vers" }, { "agility", "agility" },
-}
+-- the words read off effect and enchant text; the last is the profile's main stat
+local STAT_WORDS = {}
+local function statWords(p)
+	local prim = primaryOf(p)
+	local t = STAT_WORDS[prim]
+	if not t then
+		t = { { "critical strike", "crit" }, { "haste", "haste" }, { "mastery", "mastery" },
+			{ "versatility", "vers" }, { prim, "agility" } }
+		STAT_WORDS[prim] = t
+	end
+	return t
+end
 local TRACK = (ITEM_UPGRADE_TOOLTIP_FORMAT_STRING or "Upgrade Level: %s %d/%d")
 	:gsub("[%^%$%(%)%.%[%]%*%+%-%?]", "%%%0"):gsub("%%s", "(.-)"):gsub("%%d", "%%d+")
 local UNIQUE = ITEM_UNIQUE_EQUIPPABLE or "Unique-Equipped"
 -- Effect lines that don't change damage: never "unscored".
 local HARMLESS = { "damage taken", "stamina", "leech", "avoidance", "movement speed", "your speed", "create a soulbound",
 	"health", "absorb", "heal" }
+-- for a healer, healing and shields are the point: only these are harmless
+local HARMLESS_HEALER = { "damage taken", "stamina", "leech", "avoidance", "movement speed", "your speed", "create a soulbound" }
+local function harmless(lower, p)
+	for _, h in ipairs(p and p.healer and HARMLESS_HEALER or HARMLESS) do
+		if lower:find(h, 1, true) then return true end
+	end
+	return false
+end
 
 -- Tooltips write some numbers as sums: "(1 * 1360484)", "(111803 * 25 / 100 * 1)".
 local function flatten(text)
@@ -166,7 +231,7 @@ local function parseEffect(raw, p, rate)
 	-- Venomcursed: "+X to one stat but reduce your other secondary stats by Y"
 	local others = tonumber(lower:match("reduce your other secondary stats by (%d+)"))
 	local amount, stat
-	for _, sw in ipairs(STAT_WORD) do
+	for _, sw in ipairs(statWords(p)) do
 		local a = lower:match(sw[1] .. " by (%d+)") or lower:match("(%d+) " .. sw[1])
 			or lower:match("(%d+) strength or " .. sw[1])
 		if a then amount, stat = tonumber(a), sw[2] break end
@@ -185,7 +250,27 @@ local function parseEffect(raw, p, rate)
 		if not up then return nil end
 		return { kind = "stat", stat = stat, amount = amount, uptime = up, others = others and -others or nil }
 	end
+	-- a healer: healing and shields count in full ("heal ... for X", "absorbs X damage")
+	if p.healer then
+		local heal = tonumber(lower:match("heal[%a]*[^%.]- for (%d+)") or lower:match("restor[%a]* (%d+) health")
+			or lower:match("absorb[%a]* (%d+)") or lower:match("absorb[%a]* up to (%d+)") or lower:match("(%d+) healing"))
+		if heal then
+			local times = lower:find("three times") and 3 or lower:find("twice") and 2 or lower:find("two times") and 2
+				or tonumber(lower:match("(%d+) absorb shields")) or tonumber(lower:match("(%d+) shields")) or 1
+			heal = heal * times
+			local aoe = lower:find("allies") or lower:find("party members") or lower:find("group members") or lower:find("split between")
+			if isUse then
+				if not cd then return nil end
+				return { kind = "dps", dps = heal / cd * (p.syncCooldowns[cd] and p.syncBonus or 1), aoe = aoe }
+			end
+			local ppm = rate and rate.ppm or p.procsPerMinute
+			if rate and rate.hasted then ppm = ppm * (1 + hasteFrac()) end
+			return { kind = "dps", dps = heal * ppm / 60, aoe = aoe }
+		end
+	end
 	local dmg = tonumber(lower:match("deal[s]? (%d+)") or lower:match("(%d+) %a+ damage"))
+	-- a healer's damage counts for little (p.damageWorth of its value)
+	if dmg and p.healer then dmg = dmg * (p.damageWorth or 0) end
 	if dmg then
 		-- "bombard your target three times, each time dealing X"
 		local times = lower:find("three times") and 3 or lower:find("twice") and 2 or lower:find("two times") and 2 or 1
@@ -215,7 +300,7 @@ local function statsIn(text)
 	local r, agi, ce = {}, 0, 0
 	ce = tonumber(low:match("critical strike effectiveness by ([%d%.]+)")) or 0
 	local rest = low:gsub("critical strike effectiveness[^%.]*", "")
-	for _, sw in ipairs(STAT_WORD) do
+	for _, sw in ipairs(statWords(GA.Profile())) do
 		local n = tonumber(rest:match("(%d+) " .. sw[1]) or rest:match(sw[1] .. " by (%d+)"))
 		if n then if sw[2] == "agility" then agi = agi + n else r[sw[2]] = (r[sw[2]] or 0) + n end end
 	end
@@ -333,7 +418,9 @@ local function readItem(link, tip)
 		procs = {}, flat = 0, flatAoe = 0, notes = {}, setProcs = {} }
 	-- usable by this spec?
 	local usable = true
-	if slots[1] == 16 and not p.weapons[equipLoc] then usable = false end
+	if (slots[1] == 16 or slots[1] == 17) and not p.weapons[equipLoc] then usable = false end
+	-- weapon kinds the class can hold (a priest: staves, maces, daggers)
+	if p.weaponSub and classID == 2 and not p.weaponSub[subclassID] then usable = false end
 	if ARMOR_SLOT[slots[1]] and classID == 4 and subclassID ~= p.armor and subclassID ~= 0 and equipLoc ~= "INVTYPE_CLOAK" then
 		usable = false
 	end
@@ -341,10 +428,11 @@ local function readItem(link, tip)
 	-- stats
 	local stats = tip and tipStats(tip) or safe(C_Item.GetItemStats or GetItemStats, link)
 	local hasPrimary, otherPrimary = false, false
+	local PKEY = PRIMARY_KEY[primaryOf(p)] or "AGILITY"
 	for k, v in pairs(type(stats) == "table" and stats or {}) do
 		if type(v) == "number" then
-			if k:find("AGILITY") then it.agi = it.agi + v hasPrimary = true
-			elseif k:find("STRENGTH") or k:find("INTELLECT") then otherPrimary = true
+			if k:find(PKEY) then it.agi = it.agi + v hasPrimary = true
+			elseif k:find("STRENGTH") or k:find("INTELLECT") or k:find("AGILITY") then otherPrimary = true
 			elseif k == "ITEM_MOD_CRIT_RATING_SHORT" then it.r.crit = it.r.crit + v
 			elseif k == "ITEM_MOD_HASTE_RATING_SHORT" then it.r.haste = it.r.haste + v
 			elseif k == "ITEM_MOD_MASTERY_RATING_SHORT" then it.r.mastery = it.r.mastery + v
@@ -391,9 +479,7 @@ local function readItem(link, tip)
 		-- (the first effect line that changes damage: not "damage taken" and the like)
 		local n
 		for _, text in ipairs(effectLines) do
-			local harmless = false
-			for _, h in ipairs(HARMLESS) do if text:lower():find(h, 1, true) then harmless = true end end
-			if not harmless and not n then n = firstNumber(text) end
+			if not harmless(text:lower(), p) and not n then n = firstNumber(text) end
 		end
 		if known.ref and n then scale = n / known.ref
 		else scale = 1.012 ^ ((it.ilvl or known.refIlvl) - known.refIlvl) end
@@ -427,9 +513,7 @@ local function readItem(link, tip)
 					it.procs[#it.procs + 1] = e
 				end
 			else
-				local harmless = false
-				for _, h in ipairs(HARMLESS) do if lower:find(h, 1, true) then harmless = true end end
-				if not harmless then it.unknown = text end
+				if not harmless(lower, p) then it.unknown = text end
 			end
 		end
 	end
@@ -543,7 +627,7 @@ end
 -- Scratch tables, reused by every scoreSet call (a solve makes thousands of
 -- calls; fresh tables each time were 10-20 MB of garbage and a long hitch).
 -- The returned rating table is scratch too: copy it to keep it.
-local S_R, S_SETS, S_UNI, S_ALL, S_CNT, S_SPEND = {}, {}, {}, {}, {}, {}
+local S_R, S_SETS, S_UNI, S_ALL, S_CNT, S_SPEND, S_NO_OH = {}, {}, {}, {}, {}, {}, {}
 
 ---------------------------------------------------------------------------
 -- Upgrades you can pay for. A piece on an upgrade track is also tried as if
@@ -626,7 +710,8 @@ local function maybeYield()
 	end
 end
 
-local function scoreSet(set)
+local scoreSet
+function scoreSet(set)
 	maybeYield()
 	local p = GA.Profile()
 	local w = GA.Weights()
@@ -637,6 +722,12 @@ local function scoreSet(set)
 	r.crit, r.haste, r.mastery, r.vers = other.crit or 0, other.haste or 0, other.mastery or 0, other.vers or 0
 	local sets, uniques = wipe(S_SETS), wipe(S_UNI)
 	local spend = wipe(S_SPEND)
+	-- a staff (or a bow) leaves the off-hand empty: score the set without it
+	if set[17] and set[16] and TWO_HAND[set[16].equipLoc] then
+		local s = wipe(S_NO_OH)
+		for slot, it in pairs(set) do if slot ~= 17 then s[slot] = it end end
+		return scoreSet(s)
+	end
 	for slot, it in pairs(set) do
 		if it.up then
 			local tier = it.up.tier
@@ -814,7 +905,22 @@ local function solve(mode, wornSet, pool, upgraded)
 			end
 		end
 	end
+	-- a one-hander and an off-hand together (from a staff, either alone is a loss)
+	for _, ca in ipairs(all) do
+		if ca.it.slots[1] == 16 and not TWO_HAND[ca.it.equipLoc] then
+			for _, cb in ipairs(all) do
+				if cb.it.slots[1] == 17 and not used(cur, ca.key, 16) and not used(cur, cb.key, 17) then
+					local oa, ob = cur[16], cur[17]
+					cur[16], cur[17] = ca, cb
+					local s = scoreSet(setOf(cur))
+					if s > best + MIN then best = s else cur[16], cur[17] = oa, ob end
+				end
+			end
+		end
+	end
 	climb()
+	-- holding a staff: nothing in the off-hand
+	if cur[16] and TWO_HAND[cur[16].it.equipLoc] then cur[17] = nil end
 	-- swaps against what you wear
 	local swaps = {}
 	for _, slot in ipairs(SLOTS) do
@@ -1220,7 +1326,7 @@ function GA.Explain(it, slot, mode)
 	local function add(v, label)
 		if math.abs(pc(v)) >= 0.05 then parts[#parts + 1] = ("%+.1f%% %s"):format(pc(v), label) end
 	end
-	add(agi, slot == 16 and "Agility and weapon damage" or "Agility")
+	add(agi, (slot == 16 and (w.wdps or 0) > 0) and (GA.PrimaryName() .. " and weapon damage") or GA.PrimaryName())
 	add(stats, "secondary stats (after DR)")
 	add(eff, it.known and "effect (calibrated)" or "effect")
 	add(tier, ("tier (%d to %d pieces)"):format(tierB, tierA))
@@ -1530,7 +1636,7 @@ function finish(mode, r, wornSet)
 						text = e and ("re-enchant to %s (now: %s)"):format(o.name, e.text or "?") or ("enchant: %s"):format(o.name) }
 				elseif not e then
 					todo[#todo + 1] = { slot = want.slot, it = it, kind = "ench", to = o.name, noDps = true,
-						text = ("not enchanted: %s (Avoidance, no damage)"):format(o.name) }
+						text = ("not enchanted: %s (no %s)"):format(o.name, p.healer and "healing" or "damage") }
 				end
 			end
 		end

@@ -364,11 +364,10 @@ local function rollOn() return ns.F("lootRollGain") end
 local function rollText(gains)
 	local parts = {}
 	local order = GA.ViewMode() == "aoe" and { "aoe", "st" } or { "st", "aoe" }
-	local short = { st = "ST", aoe = "AoE" }
 	for _, mode in ipairs(order) do
 		local gm = gains[mode]
 		if gm then
-			parts[#parts + 1] = ("%s%+.1f%%|r %s"):format(gm.pct > 0.05 and GREEN or GREY, gm.pct, short[mode])
+			parts[#parts + 1] = ("%s%+.1f%%|r %s"):format(gm.pct > 0.05 and GREEN or GREY, gm.pct, GA.ShortMode(mode))
 				.. (gm.maxPct and ("%s (%s %+.1f%%)|r"):format(GREY, gm.rank, gm.maxPct) or "")
 		end
 	end

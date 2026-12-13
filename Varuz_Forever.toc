@@ -68,6 +68,8 @@ AuctionSell.lua
 
 # Phase 2: frames
 UnitFrames.lua
+HealerFrames.lua
+HealerFramesSetup.lua
 Nameplates.lua
 
 # VAchieve (achievement routing, /va), was the ZAchieve addon; merged in 2026-12-05. Its own private table, varuz.VA.

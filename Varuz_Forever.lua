@@ -148,6 +148,7 @@ local FEATURES = {
 	{ key = "feignReminder", short = "Feign Death for poison/disease", label = "Feign Death for poisons and diseases", desc = "Hunter. While a poison or disease is on you and Feign Death is ready, its icon shows beside your character: with Emergency Salve, Feign Death clears them. Test: /varuz remind test" },
 	{ key = "potionReminder", short = "potion during Bloodlust", label = "Light's Potential during Bloodlust", desc = "While Bloodlust (or Heroism, Time Warp, Primal Rage, drums...) is on you, you carry Light's Potential, it is off cooldown and you have not drunk one, its icon shows beside your character" },
 	{ key = "fightReport", short = "grades after each boss", label = "Fight report", desc = "After each dungeon or raid boss (and at the end of a Mythic+ key) a report grades you and every group member: damage for your item level, avoidable damage taken, time alive, interrupts and dispels. It says where the team lost the most (worst mechanics and who got hit, deaths and what killed them, kick share) and who struggled with what. Every report is kept per boss and key, so Trends shows how you, the team and the people you play with are improving. Reads the game's damage meter after the fight. /varuz report, /varuz trends" },
+	{ key = "healerFrames", short = "click to heal", label = "Healer frames", desc = "Click-to-heal party and raid frames, only while your spec is a healer: left heal, right group heal, middle heal over time or shield, Shift-left emergency heal, Shift-right external, Ctrl-left dispel. Shows dispellable debuffs, your heals over time, incoming heals and range. /varuz heal sets the clicks, size and spot; /varuz heal test 5, 20 or 40 previews them. While they're up, the Varuz party and raid frames step aside" },
 	{ key = "brezReminder", short = "battle rez when someone dies", label = "Battle rez when someone is dead", desc = "While you or a group member is dead (not released) and a Druid, Death Knight, Warlock or Paladin in the group is alive, a battle rez icon shows beside your character with who died. In raids, Mythic+ and boss fights it shows the shared charges, or the time until the next one. Elsewhere it shows your own battle rez cooldown, or who can rez. Test: /varuz remind test" },
 	-- Bags & loot
 	{ key = "bagWindow", short = "one bag, sorted for you", label = "One bag window", desc = "All your bags in one window, sorted into sections: Junk; General (Perma, Quest, Toys, Container, Keys, Housing, Misc, Other); Gear (Gear, Crafted, Warband = Warbound until equipped, BoE); Prep (Food, Potions, Consumable); Profession (Cooking, Herb, Leather, Ores, Cloth..., Reagents, Recipes). Items work as in the normal bags. Alt-click an item to put it in Perma or take it out. Double-click a heading to fold it. At a banker the bank gets the same window, with a Bank / Warband button: right-click an item in your bags to move it to the side shown, or right-click a group name (Warband, Crafted...) to move all of it. Off while Baganator is loaded", conflict = "Baganator", reload = true },
@@ -665,6 +666,7 @@ local CATEGORIES = {
 		{ "raidCallouts", children = {}, button = { label = "Browse", click = function() if ns.RaidCallouts then ns.RaidCallouts.Toggle() end end } },
 		"guildRoster",
 		"defensiveReminder", "feignReminder", "potionReminder", "brezReminder", "fightReport",
+		{ "healerFrames", children = {}, button = { label = "Set up", click = function() if ns.HealerFrames and ns.HealerFrames.Toggle then ns.HealerFrames.Toggle() end end } },
 	} },
 	{ "Travel", {
 		{ "waypoint", children = { "waypointNavigator", "waypointSound", "waypointClear", "waypointAutoTrack", "waypointCombatFade", "waypointHideVAArrow" } },
@@ -1176,7 +1178,9 @@ ns.VaruzCommands = {
 	{ cmd = "/varuz perf", about = "Which part of Varuz Forever was slowest since login (for stutter reports). /varuz perf reset clears it; /varuz perf deep times every part (for a stutter Varuz can't name)." },
 	{ cmd = "/varuz errors", about = "Show the last Lua errors from any addon, even with error pop-ups turned off." },
 	{ cmd = "/varuz loot", about = "Loot summary: what the last boss or chest dropped, who got it, every roll, and who it's an upgrade for. /varuz loot demo shows made-up drops." },
+	{ cmd = "/varuz heal", about = "Healer frames: set each click per spec, size, spot and raid order. /varuz heal test 5 | 20 | 40 previews them; /varuz heal unlock to drag, lock when done." },
 	{ cmd = "/varuz report", about = "Fight report: the last boss or key graded, player by player. /varuz trends shows how you and the team are doing over time." },
+	{ cmd = "/varuz night", about = "Tonight's raid or dungeon night at a glance: every boss, pulls, deaths, you pull by pull. Click a boss for its wipe review: what killed you, who died first, what to fix." },
 	{ cmd = "/varuz rc", about = "Raid callouts: every callout by raid, dungeon and boss, with a Test button. /rc turns them on or off." },
 	{ cmd = "/varuz ring", about = "Set up the radial ring: drag spells, mounts, macros and items onto it." },
 	{ cmd = "/varuz minimapreset", about = "Put the minimap back in the top-right corner." },
@@ -1299,8 +1303,11 @@ SlashCmdList.VARUZFOREVER = function(msg)
 		end
 	elseif msg == "remind" or msg:match("^remind ") then
 		if ns.Reminders then ns.Reminders.Command(msg:match("^remind%s+(.+)$")) end
-	elseif msg == "report" or msg == "trends" or msg == "report demo" then
+	elseif msg == "report" or msg == "trends" or msg == "night" or msg == "wipes" or msg == "report demo" then
+		if msg == "wipes" then msg = "night" end
 		if ns.FightReport then ns.FightReport.Command(msg == "report demo" and "demo" or msg) end
+	elseif msg == "heal" or msg:match("^heal ") then
+		if ns.HealerFrames and ns.HealerFrames.Command then ns.HealerFrames.Command(msg:match("^heal%s+(.+)$")) end
 	elseif msg == "loot" or msg == "loot demo" then
 		if ns.LootSummary then ns.LootSummary.Command(msg == "loot demo" and "demo" or nil) end
 	elseif msg == "rc" or msg == "callouts" then

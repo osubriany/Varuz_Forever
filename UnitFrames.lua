@@ -1634,8 +1634,24 @@ local function buildRaid()
 	raidHeader:SetAttribute("startingIndex", 1)
 	styleNewRaidButtons()
 	raidHeader:SetAttribute("unitsPerColumn", 5) -- re-layout with the styled sizes
-	RegisterStateDriver(raidHolder, "visibility", "[group:raid] show; hide")
-	RegisterStateDriver(partyHolder, "visibility", "[group:raid] hide; show")
+	UF.SetGroupDrivers()
+end
+
+-- Party and raid show by group type, or not at all while the healer frames
+-- (HealerFrames.lua) are up. Out of combat only.
+function UF.SetGroupDrivers()
+	if InCombatLockdown() then return end
+	if UF.groupHidden then
+		RegisterStateDriver(raidHolder, "visibility", "hide")
+		RegisterStateDriver(partyHolder, "visibility", "hide")
+	else
+		RegisterStateDriver(raidHolder, "visibility", "[group:raid] show; hide")
+		RegisterStateDriver(partyHolder, "visibility", "[group:raid] hide; show")
+	end
+end
+function UF.SetGroupHidden(on)
+	UF.groupHidden = on and true or false
+	if UF.raidBuilt and not unlocked then UF.SetGroupDrivers() end
 end
 
 ---------------------------------------------------------------------------
@@ -1774,10 +1790,7 @@ function UF.Lock(quiet)
 		if f.watched then RegisterUnitWatch(f) end
 		updateAll(f, true)
 	end
-	if UF.raidBuilt then
-		RegisterStateDriver(raidHolder, "visibility", "[group:raid] show; hide")
-		RegisterStateDriver(partyHolder, "visibility", "[group:raid] hide; show")
-	end
+	if UF.raidBuilt then UF.SetGroupDrivers() end
 	if not quiet then print("|cff66ccffVaruz_Forever|r: frames locked") end
 end
 

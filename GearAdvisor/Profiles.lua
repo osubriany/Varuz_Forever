@@ -151,3 +151,110 @@ ns.GearAdvisorProfiles[253] = {
 		{ match = "creature", note = "Darkmoon Sigil: Hunt (stats by the target's creature type)" },
 	},
 }
+
+-- Holy Priest (patch 12.1.7, Midnight Season 2). Everything is in estimated HPS.
+-- The two sets are raid ("st") and Mythic+ ("aoe").
+--
+-- Sources:
+--   * Stat order: Method (Grafe, 10 Dec 2026). Raid: Crit > Mastery >
+--     Versatility > Haste. Mythic+: Haste > Versatility = Crit > Mastery.
+--     Item level (Intellect) matters most.
+--   * No published sim stat weights for Holy (MythicSim shows none). The
+--     weights below are ESTIMATES in Method's order, scaled like the BM sim's
+--     (main stat to secondaries); tune with /varuz gear weight <stat> <n>.
+--   * Baseline: MythicSim's Holy profile, 16,606 HPS at item level 334.
+--   * Trinkets: Method's raid tier list (S/A/B) and its Mythic+ picks.
+--     Effect values are estimates on the BM calibration (S ~5%, A ~3%,
+--     B ~2% of healing for the effect alone), scaled by item level.
+--   * Tier: Method. 2-piece: each Renew target +2% crit chance, up to 6%;
+--     4-piece: Renew +10% and Prayer of Mending leaves a Renew. Values are
+--     estimates.
+--   * Gems and enchants: Method's stats page.
+ns.GearAdvisorProfiles[257] = {
+	name = "Holy",
+	healer = true,
+	primary = "intellect",
+	modeNames = { st = "raid", aoe = "Mythic+" },
+	weightSource = "It weighs what you wear and carry: estimated stat weights in Method's Holy order (no sim publishes Holy weights),",
+	baseDps = 16606, -- HPS
+	weights = { intellect = 4.3, crit = 2.85, mastery = 2.7, vers = 2.5, haste = 2.3, wdps = 0 },
+	aoeWeights = { intellect = 4.3, haste = 2.85, vers = 2.6, crit = 2.6, mastery = 2.2, wdps = 0 },
+	goals = {},
+	armor = 1,                                   -- Cloth
+	weapons = { INVTYPE_2HWEAPON = true, INVTYPE_WEAPON = true, INVTYPE_WEAPONMAINHAND = true, INVTYPE_HOLDABLE = true },
+	weaponSub = { [4] = true, [10] = true, [15] = true }, -- one-hand maces, staves, daggers
+	tier = { [2] = 0.03, [4] = 0.025 },
+	aoeTier = { [2] = 0.025, [4] = 0.02 },
+	socket = 0.004,
+	syncCooldowns = { [120] = true, [180] = true }, -- Apotheosis, Divine Hymn
+	syncBonus = 1.1,
+	procUptime = 0.25,
+	defaultPpm = 2,
+	venomUptime = 0.30,
+	procsPerMinute = 2,
+	aoeTargets = 3,        -- Mythic+: allies a group heal reaches
+	damageWorth = 0.05,    -- damage effects: a little (Mythic+ damage), mostly nothing
+	maxEmbellish = 2,
+	diamondCritEffPerColor = 0.15,
+	gems = {
+		-- Method's unique gem (extra mana on long fights): mana isn't scored, so it's given a flat value that keeps it first
+		{ id = 240969, name = "Telluric Eversong Diamond", diamond = true, flatShare = 0.009 },
+		{ id = 240983, name = "Indecipherable Eversong Diamond", diamond = true, agi = 32 },
+		{ id = 240908, name = "Flawless Masterful Garnet", color = "Garnet", r = { crit = 16, mastery = 7 } },
+		{ id = 240898, name = "Flawless Deadly Amethyst", color = "Amethyst", r = { mastery = 16, crit = 7 } },
+		{ id = 240900, name = "Flawless Quick Amethyst", color = "Amethyst", r = { mastery = 16, haste = 7 } },
+		{ id = 240890, name = "Flawless Deadly Peridot", color = "Peridot", r = { haste = 16, crit = 7 } },
+		{ id = 240894, name = "Flawless Versatile Peridot", color = "Peridot", r = { haste = 16, vers = 7 } },
+		{ id = 240918, name = "Flawless Masterful Lapis", color = "Lapis", r = { vers = 16, mastery = 7 } },
+	},
+	enchants = {
+		-- (agi = the main stat, Intellect here)
+		[5] = {
+			{ name = "Mark of the Worldsoul", match = "Worldsoul", agi = 50 },
+			{ name = "Mark of the Magister", match = "Magister", flatShare = 0.004 }, -- extra mana: an estimate
+		},
+		[7] = { { name = "Arcanoweave Spellthread", match = "Spellthread", agi = 41 } }, -- Intellect amount estimated like the armor kit
+		[11] = {
+			{ name = "Nature's Fury", match = "Nature's Fury", r = { crit = 29 } },
+			{ name = "Zul'jin's Mastery", match = "Zul'jin's Mastery", r = { mastery = 29 } },
+			{ name = "Silvermoon's Alacrity", match = "Alacrity", r = { haste = 29 } },
+			{ name = "Silvermoon's Tenacity", match = "Tenacity", r = { vers = 29 } },
+		},
+		[16] = { { name = "Acuity of the Ren'dorei", match = "Ren'dorei", flatShare = 0.004 } }, -- Method's pick; value estimated
+		[1] = {
+			{ name = "Rune of Avoidance", match = "Avoidance", noDps = true },
+			{ name = "Hex of Leeching", match = "Leeching", noDps = true },
+		},
+		[3] = {
+			{ name = "Silvermoon's Mending", match = "Mending", noDps = true },
+			{ name = "Amirdrassil's Grace", match = "Amirdrassil", noDps = true },
+		},
+		[8] = {
+			{ name = "Lynx's Dexterity", match = "Lynx", noDps = true },
+			{ name = "Shaladrassil's Roots", match = "Shaladrassil", noDps = true },
+		},
+	},
+	upgradeStep = 3,
+	crestsPerStep = 20,
+	known = {
+		-- Method raid S tier
+		[270162] = { share = 0.050, refIlvl = 334, aoe = 0.75, rank = "S", note = "S tier for raid (Method): 5 absorb shields, use on cooldown" },
+		[270164] = { share = 0.045, refIlvl = 334, aoe = 1.0, rank = "S", note = "S tier (Method): random effects, but strong" },
+		[270167] = { share = 0.040, refIlvl = 334, aoe = 0.9, rank = "S", note = "S tier (Method): passive stats that cycle up and down" },
+		-- A tier; Lightspire Core and Freightrunner's Flask are Method's Mythic+ pair
+		[270169] = { share = 0.030, refIlvl = 334, aoe = 0.9, rank = "A", note = "A tier on-use (Method): stronger the longer you hold it" },
+		[250214] = { share = 0.030, refIlvl = 334, aoe = 1.5, rank = "A", note = "A tier, Method's Mythic+ pick: stand in its light beam; procs off damage spells" },
+		[250215] = { share = 0.030, refIlvl = 334, aoe = 1.5, rank = "A", note = "A tier, Method's Mythic+ pick: 1.5 min on-use" },
+		-- B tier
+		[248583] = { share = 0.020, refIlvl = 321, aoe = 1.0, rank = "B", note = "B tier delve trinket (Method): pick your best stat" },
+		[274493] = { share = 0.018, refIlvl = 321, aoe = 1.0, rank = "B", note = "B tier (Method): random stats and tertiaries" },
+		[251792] = { share = 0.018, refIlvl = 321, aoe = 1.0, rank = "B", note = "B tier delve trinket (Method): raises your highest secondary" },
+		[250248] = { share = 0.020, refIlvl = 334, aoe = 1.0, rank = "B", note = "B tier (Method): decent passive heal" },
+		[250224] = { share = 0.020, refIlvl = 334, aoe = 1.3, rank = "B", note = "MythicSim's top cleave pick (its numbers weren't readable): unranked by Method" },
+	},
+	rppm = {},
+	embellish = {
+		{ match = "Arcanoweave", ppm = 2, share = 0.009, note = "Arcanoweave Lining: main stat proc for you and an ally (Method's second embellishment)" },
+		{ match = "creature", note = "Darkmoon Sigil: Hunt (Method puts it on Aln'hara Lantern, the off-hand)" },
+	},
+}

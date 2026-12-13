@@ -278,14 +278,13 @@ local function scored(link)
 	GA.Result() -- starts a solve when there isn't one yet
 	local minG = GA.MinGain(p)
 	local maxed, now, upgrade = {}, {}, false
-	local short = { st = "ST", aoe = "AoE" }
 	for _, mode in ipairs(GA.MODES) do
 		if not GA.Result(mode) then return "loading" end
 		local g, _, pct = GA.GainVsWorn(it, mode)
 		local mg, _, mpct = GA.GainVsWorn(it, mode, true)
 		if (g and g >= minG) or (mg and mg >= minG) then upgrade = true end
-		if mpct then maxed[#maxed + 1] = pctText(mpct) .. " " .. short[mode] end
-		if pct then now[#now + 1] = pctText(pct) .. " " .. short[mode] end
+		if mpct then maxed[#maxed + 1] = pctText(mpct) .. " " .. GA.ShortMode(mode) end
+		if pct then now[#now + 1] = pctText(pct) .. " " .. GA.ShortMode(mode) end
 	end
 	if not upgrade then return false end
 	return {

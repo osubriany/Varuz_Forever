@@ -47,7 +47,7 @@ local function pctParts(g, short)
 		local e = g and g[mode]
 		if e and e.pct then
 			if e.pct > top then top = e.pct end
-			local label = short and (mode == "st" and "ST" or "AoE") or (mode == "st" and "single target" or "AoE")
+			local label = short and GA.ShortMode(mode) or GA.MODE_NAME[mode]
 			parts[#parts + 1] = (e.pct > 0.05 and GREEN or GREY) .. ("%+.1f%%|r %s"):format(e.pct, label)
 		end
 	end
@@ -121,7 +121,7 @@ local SLOT_BUTTON = {
 	[1] = "CharacterHeadSlot", [2] = "CharacterNeckSlot", [3] = "CharacterShoulderSlot", [15] = "CharacterBackSlot",
 	[5] = "CharacterChestSlot", [9] = "CharacterWristSlot", [10] = "CharacterHandsSlot", [6] = "CharacterWaistSlot",
 	[7] = "CharacterLegsSlot", [8] = "CharacterFeetSlot", [11] = "CharacterFinger0Slot", [12] = "CharacterFinger1Slot",
-	[13] = "CharacterTrinket0Slot", [14] = "CharacterTrinket1Slot", [16] = "CharacterMainHandSlot",
+	[13] = "CharacterTrinket0Slot", [14] = "CharacterTrinket1Slot", [16] = "CharacterMainHandSlot", [17] = "CharacterSecondaryHandSlot",
 }
 local marks = {}
 

@@ -267,8 +267,8 @@ help:SetScript("OnEnter", function(self)
 	GameTooltip:SetText("How GearAdvisor decides")
 	local p = GA.Profile()
 	for _, l in ipairs({
-		"Every % is estimated DPS against what you wear now.",
-		"It weighs what you wear and carry: stat weights from SimC (MythicSim, 12.1.7), the game's diminishing returns past 30%, tier bonuses, the 2-embellishment cap, sockets, and trinket and item effects. Tier, effects and weapon DPS are estimates.",
+		"Every % is estimated " .. GA.Throughput() .. " against what you wear now.",
+		(p and p.weightSource or "It weighs what you wear and carry: stat weights from SimC (MythicSim, 12.1.7),") .. " the game's diminishing returns past 30%, tier bonuses, the 2-embellishment cap, sockets, and trinket and item effects. Tier, effects and weapon DPS are estimates.",
 		GA.DB().crests ~= false and "Pieces on an upgrade track are also weighed upgraded as far as the crests you hold allow (20 a rank). /varuz gear crests off stops this." or "Crest upgrades are off: /varuz gear crests on.",
 		"Equip all puts the set on and saves it as an equipment set (\"Varuz Single Target\" / \"Varuz AoE\"). Items either set uses are never marked Sell.",
 		"Where to get it reads this season's loot from the Adventure Guide for the key level and raid difficulty you pick, and ranks drops, dungeons and bosses by what they add.",
@@ -291,7 +291,12 @@ recheck:SetScript("OnEnter", function(self)
 end)
 
 -- two tabs pick which set the window (and the character sheet) shows
-local TAB_LABEL = { st = "Single target", aoe = "AoE / M+" }
+-- a healer's two sets are raid and Mythic+
+local TAB_LABEL = setmetatable({}, { __index = function(_, m)
+	local p = GA.Profile()
+	if p and p.healer then return m == "aoe" and "Mythic+" or "Raid" end
+	return m == "aoe" and "AoE / M+" or "Single target"
+end })
 local TAB_W = (W - 24 - 8) / 2
 local tabs = {}
 for i, m in ipairs(GA.MODES) do
@@ -311,7 +316,9 @@ for i, m in ipairs(GA.MODES) do
 		if not self.on then self:SetBackdropColor(0.18, 0.18, 0.2, 0.9) end
 		GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
 		GameTooltip:SetText(TAB_LABEL[m])
-		GameTooltip:AddLine(m == "aoe" and "Gear for Mythic+ and multi-target raid bosses." or "Gear for single-target raid bosses.", 1, 1, 1, true)
+		local hp = GA.Profile()
+		GameTooltip:AddLine((hp and hp.healer) and (m == "aoe" and "Healing gear for Mythic+." or "Healing gear for raid.")
+			or (m == "aoe" and "Gear for Mythic+ and multi-target raid bosses." or "Gear for single-target raid bosses."), 1, 1, 1, true)
 		GameTooltip:AddLine("Click to show this set here and on your character sheet.", 0.6, 0.63, 0.68, true)
 		GameTooltip:Show()
 	end)
@@ -768,7 +775,7 @@ local function planRows(r, all, mode, p, out)
 				link = base and base.link, icon = iconOf(base), dim = t.noDps,
 				title = (t.noDps and DIM or "|cffffffff") .. text .. "|r",
 				sub = GA.SLOT_NAME[t.slot] .. (base and ("  " .. GREY .. "on|r " .. (base.link or plainName(base))) or "")
-					.. (t.noDps and ("  " .. DIM .. "(no damage: optional)|r") or ""),
+					.. (t.noDps and ("  " .. DIM .. "(no " .. (GA.Throughput() == "HPS" and "healing" or "damage") .. ": optional)|r") or ""),
 			}
 		end
 	elseif r.todo then
@@ -796,7 +803,7 @@ local function planRows(r, all, mode, p, out)
 	local other = all[otherMode]
 	if other then
 		local diff = {}
-		for _, slot in ipairs({ 1, 2, 3, 15, 5, 9, 10, 6, 7, 8, 11, 12, 13, 14, 16 }) do
+		for _, slot in ipairs({ 1, 2, 3, 15, 5, 9, 10, 6, 7, 8, 11, 12, 13, 14, 16, 17 }) do
 			local a, b = r.best[slot], other.best[slot]
 			if a and b and a.it ~= b.it then diff[#diff + 1] = GA.SLOT_NAME[slot] end
 		end
@@ -811,7 +818,7 @@ local function planRows(r, all, mode, p, out)
 	end
 end
 
-local SLOT_GROUPS = { 1, 2, 3, 15, 5, 9, 10, 6, 7, 8, 11, 13, 16 }
+local SLOT_GROUPS = { 1, 2, 3, 15, 5, 9, 10, 6, 7, 8, 11, 13, 16, 17 }
 local function slotRows(r, mode, p, out)
 	out[#out + 1] = { text = GREY .. ("Everything you own for each slot, ranked for your %s set. The %% is the change if it went in.|r"):format(GA.MODE_NAME[mode]) }
 	for _, g in ipairs(SLOT_GROUPS) do
@@ -1397,18 +1404,20 @@ function ns.GearCommand(arg)
 		end
 		pcall(nudge)
 	elseif arg == "reset" then
-		d.weights = nil
+		local _, id = GA.Profile()
+		GA.WeightOverrides(id)
+		if id and d.weights then d.weights[id] = nil end
 		GA.Invalidate(true)
-		print(P .. "GearAdvisor weights back to the profile's")
+		print(P .. "GearAdvisor weights back to the profile's (this spec)")
 	else
 		local stat, n = arg:match("^weight%s+(%a+)%s+([%d%.]+)")
-		if stat and tonumber(n) then
-			d.weights = d.weights or {}
-			d.weights[stat] = tonumber(n)
+		local _, id = GA.Profile()
+		if stat and tonumber(n) and id then
+			GA.WeightOverrides(id, true)[stat:lower()] = tonumber(n)
 			GA.Invalidate(true)
-			print(P .. ("GearAdvisor: %s weight is now %s (both sets)"):format(stat, n))
+			print(P .. ("GearAdvisor: %s weight is now %s (both sets, this spec)"):format(stat:lower(), n))
 		else
-			print(P .. "/varuz gear [aoe | st | equip [st|aoe] | auto on|off | crests on|off | loadout st|aoe|clear | status | reset | weight <agility|mastery|crit|haste|vers|wdps> <number>]")
+			print(P .. "/varuz gear [aoe | st | equip [st|aoe] | auto on|off | crests on|off | loadout st|aoe|clear | status | reset | weight <" .. GA.PrimaryName():lower() .. "|mastery|crit|haste|vers|wdps> <number>]")
 		end
 	end
 	if win:IsShown() then win:Refresh() end

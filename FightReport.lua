@@ -52,7 +52,7 @@ local T = {
 	kick = DMT.Interrupts or 5, disp = DMT.Dispels or 6, taken = DMT.DamageTaken or 7,
 	avoid = DMT.AvoidableDamageTaken or 8, deaths = DMT.Deaths or 9,
 }
-local MAX_REPORTS, MAX_TREND = 15, 40
+local MAX_REPORTS, MAX_TREND = 15, 100 -- (a progression night can be dozens of pulls of one boss)
 local ILVL_STEP = 1.01 -- roughly 1% throughput per item level
 
 ns.FightReport = R
@@ -244,7 +244,7 @@ local function deathCause(recapID)
 	end
 	if not best then return nil end
 	local id = plain(best.spellId) or plain(best.spellID)
-	return plain(best.spellName) or (id and spellName(id)) or nil
+	return plain(best.spellName) or (id and spellName(id)) or nil, id
 end
 
 -- One record per player across the given sessions (a boss, or a whole key).
@@ -318,7 +318,7 @@ local function collect(ids)
 				end
 			end
 		end
-		if p.recap then p.cause = deathCause(p.recap) end
+		if p.recap then p.cause, p.causeID = deathCause(p.recap) end
 	end
 	return players, dur
 end
@@ -643,7 +643,7 @@ function R.Build(ids, meta, fake)
 	local trend = trendOf(meta.key, meta.name)
 	local rep = {
 		key = meta.key, name = meta.name, diff = meta.diff, kind = meta.kind, kill = meta.kill,
-		raid = meta.raid, byDeaths = meta.kind == "mplus" or nil, dur = runTime or dur, combat = dur, at = meta.at or time(), level = meta.level, onTime = meta.onTime, players = {},
+		raid = meta.raid, bossPct = meta.bossPct, byDeaths = meta.kind == "mplus" or nil, dur = runTime or dur, combat = dur, at = meta.at or time(), level = meta.level, onTime = meta.onTime, players = {},
 	}
 	local teamScores, me = {}, nil
 	for _, p in ipairs(list) do
@@ -655,7 +655,7 @@ function R.Build(ids, meta, fake)
 		local row = {
 			name = p.name, class = p.class, role = p.role, ilvl = p.ilvl, me = p.me,
 			dps = p.dmg / dur, hps = (p.heal + p.absorb) / dur, taken = p.taken, kick = p.kick, disp = p.disp,
-			deaths = p.deaths, firstDeath = p.firstDeath, cause = p.cause, alive = p.alive, byDeaths = p.byDeaths, bars = p.bars,
+			deaths = p.deaths, firstDeath = p.firstDeath, cause = p.cause, causeID = p.causeID, alive = p.alive, byDeaths = p.byDeaths, bars = p.bars,
 			share = p.share, expected = p.expected, overall = p.overall, ax = p.ax, spells = spells,
 		}
 		rep.players[#rep.players + 1] = row
@@ -668,7 +668,7 @@ function R.Build(ids, meta, fake)
 	end)
 	rep.team = median(teamScores)
 	-- history entry (before the notes, so they compare against the past)
-	local entry = { t = rep.at, kill = rep.kill, dur = rep.dur, team = rep.team, level = rep.level, players = {} }
+	local entry = { t = rep.at, kill = rep.kill, dur = rep.dur, team = rep.team, level = rep.level, pct = meta.bossPct, players = {} }
 	if me then entry.you, entry.ax, entry.dps = me.overall, me.ax, me.dps end
 	for _, p in ipairs(rep.players) do entry.players[p.name] = p.overall and math.floor(p.overall + 0.5) or nil end
 	-- per mechanic, for the "last N fights" view: team health bars, who took them
@@ -683,7 +683,7 @@ function R.Build(ids, meta, fake)
 			m.w[p.name] = math.floor((e.bars or 0) * 100 + 0.5) / 100
 			entry.mech[e.id] = m
 		end
-		if p.firstDeath then entry.deaths[#entry.deaths + 1] = { n = p.name, t = math.floor(p.firstDeath), c = p.cause } end
+		if p.firstDeath then entry.deaths[#entry.deaths + 1] = { n = p.name, t = math.floor(p.firstDeath), c = p.cause, ci = p.causeID } end
 	end
 	for _, m in pairs(entry.mech) do m.b = math.floor(m.b * 100 + 0.5) / 100 end
 	rep.notes = teamNotes(list, team, rep, trend)
@@ -1911,6 +1911,10 @@ function U.TrendDetail(key)
 	local y = 0
 	U.Text(0, y, paint(C.accent, "< All bosses and keys"), "s", nil, nil, nil, true)
 	U.Hit(0, y - 3, 150, 18, nil, function() view.trend = nil R.Refresh() end, true)
+	if not isKey then
+		U.Text(CW - 260, y, paint(C.accent, "Wipe review: every pull >"), "s", 260, "RIGHT", nil, true)
+		U.Hit(CW - 180, y - 3, 180, 18, nil, function() view.mode, view.boss, view.nightIdx = "night", key, nil R.Refresh() end, true)
+	end
 	y = y + 26
 	local kills, best, bestT, bestDps, bestDpsT = 0, nil, nil, nil, nil
 	for _, e in ipairs(E) do
@@ -2103,7 +2107,540 @@ end
 ---------------------------------------------------------------------------
 -- The frame
 ---------------------------------------------------------------------------
-local TABS = { { "overview", "Overview" }, { "players", "Players" }, { "mechanics", "Mechanics" }, { "trends", "Trends" } }
+---------------------------------------------------------------------------
+-- Nights and wipe reviews
+--   A "night" is every boss / key from one sitting: fights with less than
+--   4 hours between them. The Night tab shows that sitting as a whole; a boss
+--   in it opens its wipe review: what killed people first, who died first,
+--   which mechanics hurt most, how far each pull got, and what to fix first.
+--   The same review is open from Trends for every pull ever tracked.
+---------------------------------------------------------------------------
+R.NIGHT_GAP = 4 * 3600
+
+function R.Nights()
+	local all = {}
+	for key, tr in pairs(db().trends) do
+		for _, e in ipairs(tr.entries or {}) do
+			if e.t then all[#all + 1] = { key = key, name = tr.name, e = e } end
+		end
+	end
+	table.sort(all, function(a, b) return a.e.t < b.e.t end)
+	local nights, cur, last = {}, nil, nil
+	for _, x in ipairs(all) do
+		if not cur or x.e.t - last > R.NIGHT_GAP then
+			cur = { list = {} }
+			nights[#nights + 1] = cur
+		end
+		cur.list[#cur.list + 1] = x
+		last = x.e.t
+	end
+	for _, n in ipairs(nights) do
+		local f = n.list[1].e
+		n.from, n.to = f.t - (f.dur or 0), n.list[#n.list].e.t
+	end
+	-- newest first
+	local out = {}
+	for i = #nights, 1, -1 do out[#out + 1] = nights[i] end
+	return out
+end
+
+function R.NightOf(t)
+	for i, n in ipairs(R.Nights()) do
+		if t and t >= n.from - 1 and t <= n.to + 1 then return i end
+	end
+	return 1
+end
+
+function R.NightBosses(night)
+	local by, order = {}, {}
+	for _, x in ipairs(night.list) do
+		local b = by[x.key]
+		if not b then
+			b = { key = x.key, name = x.name, pulls = {}, kills = 0, wipes = 0 }
+			by[x.key] = b
+			order[#order + 1] = b
+		end
+		b.pulls[#b.pulls + 1] = x.e
+		if x.e.kill == false then b.wipes = b.wipes + 1 else b.kills = b.kills + 1 end
+	end
+	return order
+end
+
+local function sortedDeaths(e)
+	local ds = {}
+	for _, d in ipairs(e.deaths or {}) do ds[#ds + 1] = d end
+	table.sort(ds, function(a, b) return (a.t or 0) < (b.t or 0) end)
+	return ds
+end
+R.sortedDeaths = sortedDeaths
+
+-- Everything the wipe review needs from a list of pulls (oldest first).
+-- A death "led" the wipe when it was one of the first three of a lost pull
+-- and came before the last 10 seconds (the pile-up at the end is the wipe
+-- itself, not its cause).
+function R.WipeStats(pulls)
+	local s = { n = #pulls, kills = 0, wipes = 0, deaths = 0, early = 0, longest = 0, causes = {}, people = {}, mech = {}, firstT = {}, durs = {} }
+	for i, e in ipairs(pulls) do
+		local lost = e.kill == false
+		if lost then s.wipes = s.wipes + 1 else
+			s.kills = s.kills + 1
+			if e.dur and (not s.bestKill or e.dur < s.bestKill) then s.bestKill = e.dur end
+			s.firstKill = s.firstKill or i
+		end
+		if e.dur then
+			if e.dur > s.longest then s.longest = e.dur end
+			if lost then s.durs[#s.durs + 1] = e.dur end
+		end
+		if e.pct and lost and (not s.bestPct or e.pct < s.bestPct) then s.bestPct = e.pct end
+		local ds = sortedDeaths(e)
+		if ds[1] then s.firstT[#s.firstT + 1] = ds[1].t end
+		for j, d in ipairs(ds) do
+			s.deaths = s.deaths + 1
+			local ck = d.c or "Unknown"
+			local c = s.causes[ck]
+			if not c then c = { name = ck, id = d.ci, n = 0, lead = 0, first = 0, pulls = 0, seen = {}, led = {}, who = {}, tsum = 0 } s.causes[ck] = c end
+			c.id = c.id or d.ci
+			c.n = c.n + 1
+			c.tsum = c.tsum + (d.t or 0)
+			c.who[d.n] = (c.who[d.n] or 0) + 1
+			if not c.seen[i] then c.seen[i] = true c.pulls = c.pulls + 1 end
+			if j == 1 then c.first = c.first + 1 end
+			-- lead: wipes this started (one per pull, however many it killed)
+			if lost and j <= 3 and (not e.dur or (d.t or 0) < e.dur - 10) and not c.led[i] then c.led[i] = true c.lead = c.lead + 1 end
+			local p = s.people[d.n]
+			if not p then p = { name = d.n, class = e.cls and e.cls[d.n], deaths = 0, first = 0, tsum = 0, causes = {} } s.people[d.n] = p end
+			p.class = p.class or (e.cls and e.cls[d.n])
+			p.deaths = p.deaths + 1
+			p.causes[ck] = (p.causes[ck] or 0) + 1
+			if j == 1 then p.first = p.first + 1 p.tsum = p.tsum + (d.t or 0) end
+			if (d.t or 0) < 60 then s.early = s.early + 1 end
+		end
+		for id, m in pairs(e.mech or {}) do
+			local x = s.mech[id]
+			if not x then x = { id = id, b = 0, d = m.d, per = {}, who = {} } s.mech[id] = x end
+			x.b = x.b + (m.b or 0)
+			x.per[i] = m.b or 0
+			if m.d then x.d = true end
+			for name, v in pairs(m.w or {}) do x.who[name] = (x.who[name] or 0) + v end
+		end
+	end
+	local function list(t, by)
+		local out = {}
+		for _, v in pairs(t) do out[#out + 1] = v end
+		table.sort(out, by)
+		return out
+	end
+	s.causeList = list(s.causes, function(a, b)
+		if a.lead ~= b.lead then return a.lead > b.lead end
+		if a.n ~= b.n then return a.n > b.n end
+		return a.name < b.name
+	end)
+	s.peopleList = list(s.people, function(a, b)
+		if a.first ~= b.first then return a.first > b.first end
+		if a.deaths ~= b.deaths then return a.deaths > b.deaths end
+		return a.name < b.name
+	end)
+	s.mechList = list(s.mech, function(a, b) return a.b > b.b end)
+	s.firstMed = median(s.firstT)
+	return s
+end
+
+local function topKey(t)
+	local best, bn
+	for k, v in pairs(t) do if not bn or v > bn or (v == bn and k < best) then best, bn = k, v end end
+	return best, bn
+end
+R.topKey = topKey
+
+-- first half against second half of a list of numbers (nil if too short)
+local function halves(vals)
+	local n = #vals
+	if n < 4 then return nil end
+	local a, b, h = 0, 0, math.floor(n / 2)
+	for i = 1, h do a = a + vals[i] end
+	for i = n - h + 1, n do b = b + vals[i] end
+	return a / h, b / h
+end
+R.halves = halves
+
+-- Plain-language advice, most important first: { text, color }
+function R.WipeAdvice(s, boss)
+	local out = {}
+	local function add(t, c) out[#out + 1] = { t, c or C.text } end
+	if s.n == 0 then return out end
+	if s.wipes == 0 then
+		add(("No wipes here: %d kill%s. Push for a faster kill: the Damage done column in each report shows who has the most room."):format(s.kills, s.kills == 1 and "" or "s"), C.good)
+	end
+	-- 1. the thing that starts the wipes
+	local top = s.causeList[1]
+	if top and s.wipes > 0 and top.lead >= 2 then
+		local tip = R.Tip(boss, top.id, false)
+		add(("%s%s started %d of your %d wipes (%d deaths in all). Fix this first. %s"):format(
+			U.SpellIcon(top.id), paint(C.bad, top.name), top.lead, s.wipes, top.n, tip or ""), C.text)
+	elseif top and top.n >= 2 then
+		add(("%s%s killed the most people: %d deaths over %d pull%s."):format(U.SpellIcon(top.id), paint(C.bad, top.name), top.n, top.pulls, top.pulls == 1 and "" or "s"))
+	end
+	-- 2. the same person dying first
+	local p = s.peopleList[1]
+	if p and p.first >= 2 and p.first >= s.n * 0.3 then
+		local cause = topKey(p.causes)
+		add(("%s died first on %d of %d pulls, about %s in, mostly to %s. A defensive or a healer's eye on them early would buy the group time."):format(
+			classText(p.name, p.class), p.first, s.n, clock(p.tsum / p.first), cause or "?"))
+	end
+	-- 3. deaths in the opening minute
+	if s.early >= 2 then
+		add(("%d deaths in the first minute of a pull. Early deaths cost the most: go over the opener (positions, the first mechanic, defensives)."):format(s.early), C.warn)
+	end
+	-- 4. are the pulls getting further?
+	local a, b = halves(s.durs)
+	if a and b then
+		if b > a * 1.12 then
+			add(("Wipes are lasting longer: %s on average early on, %s lately. The group is learning the fight."):format(clock(a), clock(b)), C.good)
+		elseif b < a * 0.9 then
+			add(("Wipes are getting shorter: %s early on, %s lately. Fatigue or a new early problem: check the last few pulls' first deaths."):format(clock(a), clock(b)), C.bad)
+		else
+			local wall = median(s.durs)
+			add(("Wipes keep ending around %s. That point is the wall: look at what kills people just before it in the pull list below."):format(clock(wall)), C.warn)
+		end
+	end
+	-- 5. the mechanic that hurts most, and whether it's improving
+	local m = s.mechList[1]
+	if m and m.b > 0 then
+		local vals = {}
+		for i = 1, s.n do vals[#vals + 1] = m.per[i] or 0 end
+		local ma, mb = halves(vals)
+		local trend = ""
+		if ma and mb then
+			if mb < ma * 0.8 then trend = paint(C.good, " It's getting better.")
+			elseif mb > ma * 1.2 then trend = paint(C.bad, " It's getting worse.") end
+		end
+		local who = topKey(m.who)
+		add(("%s%s hits the group hardest: %.1f health bars a pull%s.%s"):format(U.SpellIcon(m.id), spellName(m.id) or ("spell " .. m.id),
+			m.b / s.n, who and (", most of all " .. who) or "", trend))
+	end
+	if s.bestPct then add(("Best wipe: the boss at %d%% health."):format(math.floor(s.bestPct + 0.5)), C.mute) end
+	return out
+end
+
+local function bullets(x, y, w, items)
+	local ty = y
+	for _, it in ipairs(items) do
+		U.Rect(x, ty + 5, 4, 4, it[2] or C.accent, 1, "ARTWORK")
+		local fs = U.Text(x + 12, ty, it[1], "s", w - 12, "LEFT", it[2] == C.mute and C.mute or C.text)
+		ty = ty + math.max(14, fs:GetStringHeight()) + 8
+	end
+	return ty - y
+end
+
+local function navLinks(y, idx, count)
+	if idx < count then
+		U.Text(0, y, paint(C.accent, "< Earlier night"), "s", nil, nil, nil, true)
+		U.Hit(0, y - 3, 110, 18, nil, function() view.nightIdx, view.boss = idx + 1, nil R.Refresh() end, true)
+	end
+	if idx > 1 then
+		U.Text(CW - 120, y, paint(C.accent, "Later night >"), "s", 120, "RIGHT", nil, true)
+		U.Hit(CW - 110, y - 3, 110, 18, nil, function() view.nightIdx, view.boss = idx - 1, nil R.Refresh() end, true)
+	end
+end
+
+-- a row of pull blocks: width = pull length, red wipes, green kills
+local function pullStrip(x, y, w, h, pulls, longest)
+	local n = #pulls
+	if n == 0 then return end
+	local bw = math.max(3, math.min(16, w / n - 2))
+	for i, e in ipairs(pulls) do
+		local frac = longest > 0 and (e.dur or 0) / longest or 1
+		local hh = math.max(3, frac * h)
+		U.Rect(x + (i - 1) * (bw + 2), y + h - hh, bw, hh, e.kill == false and C.bad or C.good, 0.85, "ARTWORK")
+	end
+end
+
+function U.Night(idx)
+	local nights = R.Nights()
+	if #nights == 0 then
+		U.Header("Night", "")
+		U.Text(0, 0, "Nothing yet: each boss pull (kill or wipe) and each key is added at the end of the fight.", "m", CW, "LEFT", C.mute)
+		return 40
+	end
+	idx = math.max(1, math.min(idx or 1, #nights))
+	view.nightIdx = idx
+	local night = nights[idx]
+	local bosses = R.NightBosses(night)
+	local kills, fighting, deaths, mine = 0, 0, 0, {}
+	for _, x in ipairs(night.list) do
+		local e = x.e
+		if e.kill ~= false then kills = kills + 1 end
+		fighting = fighting + (e.dur or 0)
+		deaths = deaths + #(e.deaths or {})
+		if e.you then mine[#mine + 1] = e.you end
+	end
+	local pulls = #night.list
+	local youAvg
+	if #mine > 0 then local t = 0 for _, v in ipairs(mine) do t = t + v end youAvg = t / #mine end
+	U.Header(date("Night of %A, %b %d", night.from), ("%s to %s   %d boss%s and keys, %d pull%s"):format(date("%H:%M", night.from), date("%H:%M", night.to),
+		#bosses, #bosses == 1 and "" or "es", pulls, pulls == 1 and "" or "s"), youAvg, "YOU, THIS NIGHT")
+	local y = 0
+	navLinks(y, idx, #nights)
+	y = y + 26
+	local ea, la = halves(mine)
+	y = y + U.Tiles(y, {
+		{ "Pulls", tostring(pulls), ("%d won, %d wiped"):format(kills, pulls - kills), C.accent },
+		{ "Time fighting", clock(fighting), "over " .. clock(night.to - night.from) .. " at it", C.team },
+		{ "Deaths", tostring(deaths), ("%.1f a pull"):format(deaths / math.max(1, pulls)), C.bad },
+		{ "You, start to end", la and scoreText(la) or scoreText(youAvg), (ea and la) and (delta(la - ea) .. " from the first half") or "too few pulls to compare", C.you },
+	}) + 18
+
+	-- each boss this night
+	local X = { name = 14, pulls = 290, res = 360, best = 470, cause = 560, strip = CW - 190 }
+	local top = y
+	y = y + 36
+	U.Text(X.name, y, "BOSS / KEY", "t", nil, nil, C.faint, true)
+	U.Text(X.pulls, y, "PULLS", "t", nil, nil, C.faint, true)
+	U.Text(X.res, y, "RESULT", "t", nil, nil, C.faint, true)
+	U.Text(X.best, y, "BEST", "t", nil, nil, C.faint, true)
+	U.Text(X.cause, y, "MOST DEATHS TO", "t", nil, nil, C.faint, true)
+	U.Text(X.strip, y, "EACH PULL (HEIGHT = LENGTH)", "t", 180, "LEFT", C.faint, true)
+	y = y + 20
+	for i, b in ipairs(bosses) do
+		local s = R.WipeStats(b.pulls)
+		if i % 2 == 0 then U.Rect(6, y - 4, CW - 12, 30, { 1, 1, 1 }, 0.025, "BG2") end
+		U.Text(X.name, y + 4, b.name, "s", 270, "LEFT", nil, true)
+		U.Text(X.pulls, y + 4, tostring(#b.pulls), "s", 60, "LEFT", nil, true)
+		U.Text(X.res, y + 4, s.kills > 0 and paint(C.good, ("Won on pull %d"):format(s.firstKill)) or paint(C.bad, "Not yet"), "s", 104, "LEFT", nil, true)
+		U.Text(X.best, y + 4, s.bestKill and clock(s.bestKill) or ("|cff7f8794longest|r " .. clock(s.longest)), "s", 86, "LEFT", nil, true)
+		local c = s.causeList[1]
+		U.Text(X.cause, y + 4, c and (U.SpellIcon(c.id) .. c.name .. (" |cff7f8794(%d)|r"):format(c.n)) or "|cff5f6672-|r", "s", X.strip - X.cause - 10, "LEFT", nil, true)
+		pullStrip(X.strip, y - 2, 176, 24, b.pulls, s.longest)
+		local key = b.key
+		U.Hit(6, y - 4, CW - 12, 30, function(tt)
+			tt:AddLine(b.name)
+			tt:AddLine(("%d pulls this night: %d won, %d wiped"):format(#b.pulls, b.kills, b.wipes), 0.8, 0.8, 0.8)
+			if s.firstMed then tt:AddLine(("First death usually about %s in"):format(clock(s.firstMed)), 0.8, 0.8, 0.8) end
+			tt:AddLine("Click for the wipe review: what killed you, who died first, what to fix.", C.accent[1], C.accent[2], C.accent[3], true)
+		end, function() view.boss = key R.Refresh() end, true)
+		y = y + 30
+	end
+	U.Card(0, top, CW, y - top + 6, "Bosses and keys this night", "click one for its wipe review")
+	y = y + 18
+
+	-- you, pull by pull
+	if #mine >= 2 then
+		local vals, dots, es = {}, {}, {}
+		for _, x in ipairs(night.list) do
+			if x.e.you then vals[#vals + 1] = x.e.you dots[#vals] = x.e.kill == false and C.bad or nil es[#vals] = x end
+		end
+		local ch = 200
+		U.Card(0, y, CW, ch, "You, pull by pull")
+		U.Legend(CW - 160, y + 10, { { C.you, "You" }, { C.bad, "Wipe" } })
+		local gx, gy, gw, gh = 46, y + 40, CW - 76, 130
+		U.LineChart(gx, gy, gw, gh, #vals, { { values = vals, color = C.you, dots = dots } }, function(i)
+			local x = es[i]
+			return function(tt)
+				tt:AddLine(x.name)
+				tt:AddLine(date("%H:%M", x.e.t) .. "  " .. (x.e.kill == false and "|cffff6655Wipe|r" or "|cff5ce680Kill|r") .. "  " .. clock(x.e.dur or 0))
+				tt:AddDoubleLine("You", scoreText(x.e.you))
+				tt:AddDoubleLine("Team", scoreText(x.e.team))
+			end
+		end)
+		y = y + ch + 18
+	end
+
+	-- the team this night
+	local people = {}
+	for _, x in ipairs(night.list) do
+		local e = x.e
+		for name, sc in pairs(e.players or {}) do
+			local p = people[name]
+			if not p then p = { name = name, class = e.cls and e.cls[name], pulls = 0, sum = 0, cnt = 0, deaths = 0, first = 0, causes = {} } people[name] = p end
+			p.pulls = p.pulls + 1
+			if type(sc) == "number" then p.sum, p.cnt = p.sum + sc, p.cnt + 1 end
+		end
+		for j, d in ipairs(sortedDeaths(e)) do
+			local p = people[d.n]
+			if p then
+				p.deaths = p.deaths + 1
+				if j == 1 then p.first = p.first + 1 end
+				if d.c then p.causes[d.c] = (p.causes[d.c] or 0) + 1 end
+			end
+		end
+	end
+	local list = {}
+	for _, p in pairs(people) do list[#list + 1] = p end
+	table.sort(list, function(a, b)
+		if a.deaths ~= b.deaths then return a.deaths > b.deaths end
+		return a.name < b.name
+	end)
+	if #list > 0 then
+		local top2 = y
+		y = y + 36
+		local Y = { name = 14, pulls = 220, score = 300, deaths = 380, first = 460, cause = 560 }
+		U.Text(Y.name, y, "PLAYER", "t", nil, nil, C.faint, true)
+		U.Text(Y.pulls, y, "PULLS", "t", nil, nil, C.faint, true)
+		U.Text(Y.score, y, "AVG", "t", 44, "CENTER", C.faint, true)
+		U.Text(Y.deaths, y, "DEATHS", "t", nil, nil, C.faint, true)
+		U.Text(Y.first, y, "DIED FIRST", "t", nil, nil, C.faint, true)
+		U.Text(Y.cause, y, "MOSTLY TO", "t", nil, nil, C.faint, true)
+		y = y + 20
+		for i, p in ipairs(list) do
+			if i % 2 == 0 then U.Rect(6, y - 3, CW - 12, 26, { 1, 1, 1 }, 0.025, "BG2") end
+			U.Text(Y.name, y + 4, classText(p.name, p.class), "s", 200, "LEFT", nil, true)
+			U.Text(Y.pulls, y + 4, tostring(p.pulls), "s", 60, "LEFT", nil, true)
+			U.Pill(Y.score, y, 44, 20, p.cnt > 0 and p.sum / p.cnt or nil)
+			U.Text(Y.deaths, y + 4, p.deaths > 0 and paint(p.deaths >= pulls * 0.5 and C.bad or C.text, tostring(p.deaths)) or "|cff5f66720|r", "s", 70, "LEFT", nil, true)
+			U.Text(Y.first, y + 4, p.first > 0 and paint(C.warn, tostring(p.first)) or "|cff5f6672-|r", "s", 80, "LEFT", nil, true)
+			U.Text(Y.cause, y + 4, topKey(p.causes) or "|cff5f6672-|r", "s", CW - Y.cause - 20, "LEFT", C.mute, true)
+			y = y + 26
+		end
+		U.Card(0, top2, CW, y - top2 + 6, "The team this night", "most deaths first")
+		y = y + 12
+	end
+	return y
+end
+
+function U.WipeReview(key, idx)
+	local tr = db().trends[key]
+	if not tr then view.boss = nil return U.Night(idx) end
+	local pulls, label, night = {}, nil, nil
+	if idx then
+		night = R.Nights()[idx]
+		for _, x in ipairs(night and night.list or {}) do if x.key == key then pulls[#pulls + 1] = x.e end end
+		label = night and date("Night of %a %b %d", night.from) or "This night"
+	else
+		for _, e in ipairs(tr.entries) do pulls[#pulls + 1] = e end
+		label = ("Every pull since %s"):format(pulls[1] and date("%b %d", pulls[1].t) or "-")
+	end
+	local s = R.WipeStats(pulls)
+	local tsum, tn = 0, 0
+	for _, e in ipairs(pulls) do if e.team then tsum, tn = tsum + e.team, tn + 1 end end
+	U.Header(tr.name .. ": wipe review", ("%s   %d pull%s, %d won, %d wiped"):format(label, s.n, s.n == 1 and "" or "s", s.kills, s.wipes),
+		tn > 0 and tsum / tn or nil, "TEAM, AVERAGE")
+	local y = 0
+	if idx then
+		U.Text(0, y, paint(C.accent, "< The whole night"), "s", nil, nil, nil, true)
+		U.Hit(0, y - 3, 130, 18, nil, function() view.boss = nil R.Refresh() end, true)
+		U.Text(CW - 220, y, paint(C.accent, "Every pull, all nights >"), "s", 220, "RIGHT", nil, true)
+		U.Hit(CW - 170, y - 3, 170, 18, nil, function() view.nightIdx = nil R.Refresh() end, true)
+	else
+		U.Text(0, y, paint(C.accent, "< Trends for this boss"), "s", nil, nil, nil, true)
+		U.Hit(0, y - 3, 150, 18, nil, function() view.mode, view.trend, view.boss = "trends", key, nil R.Refresh() end, true)
+	end
+	y = y + 26
+	y = y + U.Tiles(y, {
+		{ "Pulls", tostring(s.n), ("%d won, %d wiped"):format(s.kills, s.wipes), C.accent },
+		{ s.bestKill and "Fastest kill" or "Longest pull", clock(s.bestKill or s.longest), s.bestKill and ("first won on pull " .. s.firstKill) or "no kill yet", s.bestKill and C.good or C.warn },
+		{ "First death", s.firstMed and clock(s.firstMed) or "-", s.firstMed and "into the pull, typically" or "nobody died", C.bad },
+		{ "Deaths a pull", ("%.1f"):format(s.deaths / math.max(1, s.n)), ("%d in all"):format(s.deaths), C.team },
+	}) + 18
+
+	-- what to fix first
+	local adv = R.WipeAdvice(s, tr.name)
+	if #adv > 0 then
+		local top = y
+		y = y + 34
+		y = y + bullets(16, y, CW - 32, adv)
+		U.Card(0, top, CW, y - top + 6, "What to fix first")
+		y = y + 18
+	end
+
+	-- every pull: length, deaths along it, who went first
+	local top = y
+	y = y + 36
+	local barX, barW = 150, CW - 150 - 300
+	local first = math.max(1, #pulls - 29)
+	for i = first, #pulls do
+		local e = pulls[i]
+		local ds = sortedDeaths(e)
+		local lost = e.kill == false
+		if (i - first) % 2 == 1 then U.Rect(6, y - 3, CW - 12, 24, { 1, 1, 1 }, 0.025, "BG2") end
+		U.Text(14, y + 3, ("#%d  |cff7f8794%s|r"):format(i, date(idx and "%H:%M" or "%b %d %H:%M", e.t)), "s", 130, "LEFT", nil, true)
+		local w = s.longest > 0 and barW * (e.dur or 0) / s.longest or barW
+		U.Rect(barX, y + 4, barW, 10, C.edge, 0.35, "BORDER")
+		U.Rect(barX, y + 4, math.max(2, w), 10, lost and C.bad or C.good, 0.5, "ARTWORK")
+		for _, d in ipairs(ds) do
+			local dx = barX + (e.dur and e.dur > 0 and w * math.min(1, (d.t or 0) / e.dur) or 0)
+			U.Rect(dx - 1, y + 1, 2, 16, C.text, 0.9, "OVERLAY")
+		end
+		local fd = ds[1]
+		U.Text(barX + barW + 12, y + 3, (lost and "" or paint(C.good, "Kill  ")) .. clock(e.dur or 0) ..
+			(fd and ("  |cff7f8794first:|r " .. classText(fd.n, e.cls and e.cls[fd.n]) .. " |cff7f8794" .. (fd.c or "?") .. "|r") or ""),
+			"s", CW - barX - barW - 24, "LEFT", nil, true)
+		U.Hit(6, y - 3, CW - 12, 24, function(tt)
+			tt:AddLine(("Pull %d  %s"):format(i, date("%a %b %d, %H:%M", e.t)))
+			tt:AddLine((lost and "|cffff6655Wipe|r" or "|cff5ce680Kill|r") .. "  " .. clock(e.dur or 0) .. (e.pct and ("  boss at %d%%"):format(math.floor(e.pct + 0.5)) or ""))
+			if #ds == 0 then tt:AddLine("Nobody died.", 0.7, 0.7, 0.7) end
+			for _, d in ipairs(ds) do
+				tt:AddDoubleLine(clock(d.t or 0) .. "  " .. (d.n or "?"), d.c or "?", 1, 1, 1, 1, 0.55, 0.5)
+			end
+			if e.team then tt:AddDoubleLine("Team score", scoreText(e.team)) end
+		end, nil, true)
+		y = y + 24
+	end
+	U.Card(0, top, CW, y - top + 6, "Each pull", "white ticks are deaths; the bar is the pull's length")
+	y = y + 18
+
+	-- what killed people, and who went first (side by side)
+	local half = (CW - 12) / 2
+	local yl, yr = y + 36, y + 36
+	for i, c in ipairs(s.causeList) do
+		if i > 8 then break end
+		U.Text(14, yl, U.SpellIcon(c.id) .. c.name, "s", half - 150, "LEFT", nil, true)
+		U.Text(half - 140, yl, ("%d |cff7f8794deaths|r"):format(c.n), "s", 70, "RIGHT", nil, true)
+		U.Text(half - 64, yl, c.lead > 0 and paint(C.bad, ("led %d"):format(c.lead)) or "", "s", 54, "RIGHT", nil, true)
+		local cc = c
+		U.Hit(6, yl - 4, half - 12, 22, function(tt)
+			tt:AddLine(cc.name)
+			tt:AddLine(("%d deaths over %d pulls; among the first deaths of %d wipe%s"):format(cc.n, cc.pulls, cc.lead, cc.lead == 1 and "" or "s"), 0.8, 0.8, 0.8, true)
+			local names = {}
+			for n, k in pairs(cc.who) do names[#names + 1] = { n, k } end
+			table.sort(names, function(a, b) return a[2] > b[2] end)
+			for j = 1, math.min(6, #names) do tt:AddDoubleLine(names[j][1], tostring(names[j][2]), 1, 1, 1, 1, 1, 1) end
+			local tip = R.Tip(tr.name, cc.id, false)
+			if tip then tt:AddLine(" ") tt:AddLine(tip, C.accent[1], C.accent[2], C.accent[3], true) end
+		end, nil, true)
+		yl = yl + 22
+	end
+	if #s.causeList == 0 then U.Text(14, yl, "Nobody died.", "s", half - 28, "LEFT", C.mute) yl = yl + 22 end
+	for i, p in ipairs(s.peopleList) do
+		if i > 8 then break end
+		local x = half + 12
+		U.Text(x + 14, yr, classText(p.name, p.class), "s", 150, "LEFT", nil, true)
+		U.Text(x + 170, yr, p.first > 0 and paint(C.warn, ("first %dx"):format(p.first)) or "", "s", 70, "LEFT", nil, true)
+		U.Text(x + 244, yr, ("%d |cff7f8794deaths|r"):format(p.deaths), "s", 70, "LEFT", nil, true)
+		U.Text(x + 318, yr, topKey(p.causes) or "", "s", half - 330, "LEFT", C.mute, true)
+		yr = yr + 22
+	end
+	if #s.peopleList == 0 then U.Text(half + 26, yr, "Nobody died.", "s", half - 28, "LEFT", C.mute) yr = yr + 22 end
+	local hgt = math.max(yl, yr) - y + 6
+	U.Card(0, y, half, hgt, "What killed people", "led = wipes it started")
+	U.Card(half + 12, y, half, hgt, "Who died first")
+	y = y + hgt + 18
+
+	-- mechanics that hurt most
+	if #s.mechList > 0 then
+		local mt = y
+		y = y + 36
+		local maxb = s.mechList[1].b / math.max(1, s.n)
+		for i, m in ipairs(s.mechList) do
+			if i > 6 then break end
+			local per = m.b / math.max(1, s.n)
+			local vals = {}
+			for j = 1, s.n do vals[#vals + 1] = m.per[j] or 0 end
+			local a, b = halves(vals)
+			U.Text(14, y + 2, U.SpellIcon(m.id) .. (spellName(m.id) or ("spell " .. m.id)) .. (m.d and paint(C.bad, "  deadly") or ""), "s", 300, "LEFT", nil, true)
+			U.Bar(330, y + 4, 200, 10, maxb > 0 and per / maxb or 0, AXC.avoid)
+			U.Text(540, y + 2, ("%.1f bars a pull"):format(per), "s", 110, "LEFT", C.mute, true)
+			U.Text(650, y + 2, (a and b) and (b < a * 0.8 and paint(C.good, "improving") or (b > a * 1.2 and paint(C.bad, "worse lately") or "|cff7f8794steady|r")) or "", "s", 100, "LEFT", nil, true)
+			local who = topKey(m.who)
+			U.Text(752, y + 2, who and ("|cff7f8794most:|r " .. who) or "", "s", CW - 764, "LEFT", nil, true)
+			y = y + 22
+		end
+		U.Card(0, mt, CW, y - mt + 6, "Mechanics that hurt most", "team health bars a pull; first half of the pulls against the second")
+		y = y + 12
+	end
+	return y
+end
+
+local TABS = { { "overview", "Overview" }, { "players", "Players" }, { "mechanics", "Mechanics" }, { "trends", "Trends" }, { "night", "Night" } }
 local function flat(text, w, fn)
 	local b = CreateFrame("Button", nil, win)
 	b:SetSize(w, 22)
@@ -2121,6 +2658,10 @@ local function flat(text, w, fn)
 end
 function U.Tab(mode)
 	view.mode = mode
+	if mode == "night" then
+		local rep = db().reports[view.index]
+		view.nightIdx, view.boss = rep and R.NightOf(rep.at) or 1, nil
+	end
 	if mode == "trends" then
 		local rep = db().reports[view.index]
 		view.trend = rep and db().trends[rep.key] and rep.key or nil
@@ -2200,9 +2741,9 @@ local function createWindow()
 		b:SetScript("OnClick", function() U.Tab(t[1]) end)
 		win.tabs[i] = b
 	end
-	win.next = flat(">", 26, function() if view.mode == "trends" then view.mode = "overview" end view.index = math.max(1, view.index - 1) R.Refresh() end)
+	win.next = flat(">", 26, function() if view.mode == "trends" or view.mode == "night" then view.mode = "overview" end view.index = math.max(1, view.index - 1) R.Refresh() end)
 	win.next:SetPoint("TOPRIGHT", -14, -68)
-	win.prev = flat("<", 26, function() if view.mode == "trends" then view.mode = "overview" end view.index = math.min(#db().reports, view.index + 1) R.Refresh() end)
+	win.prev = flat("<", 26, function() if view.mode == "trends" or view.mode == "night" then view.mode = "overview" end view.index = math.min(#db().reports, view.index + 1) R.Refresh() end)
 	win.prev:SetPoint("RIGHT", win.next, "LEFT", -4, 0)
 	win.pos = win:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 	win.pos:SetPoint("RIGHT", win.prev, "LEFT", -8, 0)
@@ -2235,6 +2776,8 @@ function R.Refresh()
 	local rep = reports[view.index]
 	if view.mode == "trends" then
 		if view.trend and db().trends[view.trend] then h = U.TrendDetail(view.trend) else h = U.TrendList() end
+	elseif view.mode == "night" then
+		if view.boss then h = U.WipeReview(view.boss, view.nightIdx) else h = U.Night(view.nightIdx) end
 	elseif not rep then
 		U.Header("Fight report", "")
 		U.Text(0, 0, "No reports yet. One is made at the end of each dungeon or raid boss, and at the end of a Mythic+ key.", "m", CW, "LEFT", C.mute)
@@ -2255,7 +2798,8 @@ function R.Show(mode, keepDemo)
 	createWindow()
 	view.index, view.trend = 1, nil
 	win:Show()
-	if mode == "trends" then view.mode = "trends" R.Refresh() else view.mode = "overview" R.Refresh() end
+	if mode == "night" then view.mode, view.nightIdx, view.boss = "night", 1, nil R.Refresh()
+	elseif mode == "trends" then view.mode = "trends" R.Refresh() else view.mode = "overview" R.Refresh() end
 end
 
 ---------------------------------------------------------------------------
@@ -2301,7 +2845,10 @@ function R.DemoData()
 			end
 			p.taken = jit(g.role == "TANK" and 4e7 or 8e6) * dur / 240
 			for _, d in ipairs(deaths) do
-				if d[1] == g.name then p.deaths, p.firstDeath, p.cause = 1, d[2], d[3] end
+				if d[1] == g.name then
+					p.deaths, p.firstDeath, p.cause = 1, d[2], d[3]
+					for sid, sn in pairs(DEMO_SPELLS) do if sn == d[3] then p.causeID = sid end end
+				end
 			end
 			players[p.guid] = p
 		end
@@ -2391,7 +2938,8 @@ function R.Command(arg)
 		if not ok then R.demo = nil print(P .. "demo failed: " .. tostring(err)) return end
 		R.Show("report", true)
 		print(P .. "showing made-up demo fights (nothing is saved). Try the Trends tab, then a boss, and the Last 3/5/10 chips. Close the window or type /varuz report to go back to your own reports.")
-	elseif arg == "trends" then R.Show("trends") else R.Show("report") end
+	elseif arg == "trends" then R.Show("trends")
+	elseif arg == "night" then R.Show("night") else R.Show("report") end
 end
 
 ---------------------------------------------------------------------------
@@ -2466,10 +3014,17 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5)
 		local kind = instanceKind()
 		local key = ("boss:%d:%d"):format(id, diff or 0)
 		local diffName = GetDifficultyInfo and plain(safe(GetDifficultyInfo, diff))
+		-- how far the boss got on a wipe: usually hidden right after combat in
+		-- 12.x, then simply left out
+		local bossPct
+		if success ~= 1 and UnitExists("boss1") then
+			local hp, mx = plain(safe(UnitHealth, "boss1")), plain(safe(UnitHealthMax, "boss1"))
+			if type(hp) == "number" and type(mx) == "number" and mx > 0 and hp > 0 then bossPct = hp / mx * 100 end
+		end
 		queueBuild({
 			from = boss.from, open = not inKey(),
 			meta = { key = key, name = name .. (diffName and (" (" .. diffName .. ")") or ""), diff = diff, kind = "boss",
-				kill = success == 1, raid = kind == "raid" },
+				kill = success == 1, raid = kind == "raid", bossPct = bossPct },
 		})
 		boss = nil
 		return

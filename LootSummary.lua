@@ -159,8 +159,20 @@ local function itemInfo(link)
 		if C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
 		return { id = id, loc = loc, classID = classID, sub = sub, icon = icon, loading = true }
 	end
+	-- main stats on it (none on most rings, necks and some trinkets)
+	local prims = {}
+	local stats = C_Item.GetItemStats and safe(C_Item.GetItemStats, link)
+	if type(stats) == "table" then
+		for k in pairs(stats) do
+			if type(k) == "string" then
+				if k:find("STRENGTH") then prims.str = true end
+				if k:find("AGILITY") then prims.agi = true end
+				if k:find("INTELLECT") then prims.int = true end
+			end
+		end
+	end
 	c = { id = id, loc = loc, classID = classID, sub = sub, icon = icon, name = name, quality = quality or 1, ilvl = ilvlOf(link),
-		track = trackOf(link), newLook = newLook(link) }
+		track = trackOf(link), newLook = newLook(link), prims = prims }
 	itemCache[link] = c
 	return c
 end
@@ -193,8 +205,36 @@ local function gearOf(name, ilvl)
 	return nil
 end
 
-local function canUse(class, it, needed)
+-- which main stats a class has any spec for (Devourer Demon Hunters use Intellect)
+local CLASS_STATS = {
+	WARRIOR = { str = true }, DEATHKNIGHT = { str = true }, PALADIN = { str = true, int = true },
+	HUNTER = { agi = true }, ROGUE = { agi = true }, DEMONHUNTER = { agi = true, int = true },
+	DRUID = { agi = true, int = true }, MONK = { agi = true, int = true }, SHAMAN = { agi = true, int = true },
+	EVOKER = { int = true }, PRIEST = { int = true }, MAGE = { int = true }, WARLOCK = { int = true },
+}
+local SPEC_STAT = { [1] = "str", [2] = "agi", [4] = "int" } -- LE_UNIT_STAT_*
+local function myStat()
+	local spec = GetSpecialization and safe(GetSpecialization)
+	if not spec then return nil end
+	return SPEC_STAT[plain(select(6, safe(GetSpecializationInfo, spec))) or 0]
+end
+
+-- an item with main stats is only for someone who uses one of them
+-- (you: your current spec's stat; others: any of their class's specs)
+local function statOK(class, it, me)
+	local p = it.prims
+	if not p or not next(p) then return true end
+	local mine = me and myStat()
+	if mine then return p[mine] or false end
+	local cs = CLASS_STATS[class]
+	if not cs then return true end
+	for s in pairs(cs) do if p[s] then return true end end
+	return false
+end
+
+local function canUse(class, it, needed, me)
 	if not class then return false end
+	if not statOK(class, it, me) then return false end
 	if it.classID == 4 then -- armor
 		if it.loc == "INVTYPE_SHIELD" then return SHIELD[class] or false end
 		if ANY_ARMOR[it.loc] or not ARMOR_NAME[it.sub or 0] then return true end
@@ -251,13 +291,13 @@ local function upgradesFor(item)
 			elseif info == nil or info == "no profile" then
 				-- no GearAdvisor profile: item level, like everyone else
 				local g = gearOf(nm, ilvl)
-				if g and canUse(class, it, true) then
+				if g and canUse(class, it, true, true) then
 					local cur = wornIn(g, it.loc)
 					if cur and ilvl - cur >= 3 then out[#out + 1] = { name = nm, class = class, delta = ilvl - cur, me = true } end
 				end
 			end
 			local g = gearOf(nm, ilvl)
-			if g and canUse(class, it, true) then worn[#worn + 1] = { name = nm, class = class, cur = wornIn(g, it.loc) } end
+			if g and canUse(class, it, true, true) then worn[#worn + 1] = { name = nm, class = class, cur = wornIn(g, it.loc) } end
 		elseif canUse(class, it, needed[nm]) then
 			local g = gearOf(nm, ilvl)
 			if g then
@@ -814,7 +854,7 @@ local function paintRow(r, item, y, odd, compact, from)
 			PlaySound(SOUNDKIT.UI_EPICLOOT_TOAST or SOUNDKIT.RAID_WARNING or 8959, "SFX")
 		end
 	end
-	r:SetMine(mineUp and true or false, mineUp and (mineUp.pct and ("+%.1f%% %s"):format(mineUp.pct, mineUp.mode == "aoe" and "AoE" or "ST") or ("+%d ilvl"):format(mineUp.delta or 0)))
+	r:SetMine(mineUp and true or false, mineUp and (mineUp.pct and ("+%.1f%% %s"):format(mineUp.pct, ns.GearAdvisor.ShortMode(mineUp.mode)) or ("+%d ilvl"):format(mineUp.delta or 0)))
 	if ups == nil then
 		r.upg:SetText(it.loading and "|cff7f8794Loading...|r" or "")
 	elseif #ups == 0 then
@@ -822,7 +862,7 @@ local function paintRow(r, item, y, odd, compact, from)
 	else
 		local parts, others = {}, 0
 		for _, u in ipairs(ups) do
-			local gain = u.pct and ("+%.1f%% %s"):format(u.pct, u.mode == "aoe" and "AoE" or "ST") or ("+%d ilvl"):format(u.delta)
+			local gain = u.pct and ("+%.1f%% %s"):format(u.pct, ns.GearAdvisor.ShortMode(u.mode)) or ("+%d ilvl"):format(u.delta)
 			-- yours is on the gold tag already: this line is for the others
 			if not u.me then
 				others = others + 1
