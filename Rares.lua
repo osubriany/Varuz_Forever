@@ -1,7 +1,8 @@
 -- Varuz_Forever: Rare announcer.
 -- When a rare (or rare elite) mob shows up, its name flashes in the middle of
--- the screen, a line goes to chat and a sound plays. Each rare is announced
--- once, then again only after 5 minutes.
+-- the screen, a line goes to chat and a sound plays. Each name is announced
+-- once, then again only when it hasn't been seen for 5 minutes. (By name: some
+-- rares are up in several copies at once, each with its own minimap marker.)
 -- Rares are spotted from enemy nameplates, your target, your mouseover, and
 -- the game's minimap markers for rares where the client has them.
 -- Rares seen in the last 3 minutes (and not seen dead) also go to the front of
@@ -14,14 +15,14 @@ local ADDON, ns = ...
 local CreateFrame, C_Timer = ns.PerfScope("Rares") -- timed under /varuz perf deep
 
 local P = "|cff66ccffVaruz_Forever|r: "
-local ANNOUNCE_AGAIN = 300 -- seconds before the same rare is announced again
+local ANNOUNCE_AGAIN = 300 -- seconds out of sight before the same rare is announced again
 local KEEP = 180           -- seconds a seen rare stays in the target key
 
 local function on() return ns.F("rares") end
 local function plain(v) if v == nil or ns.isSecret(v) then return nil end return v end
 
 local seen = {}      -- name -> { name, at, guid }
-local announced = {} -- guid or name -> when
+local lastSeen = {}  -- name -> when any copy of it was last seen
 
 local function rareKind(unit)
 	local c = plain(UnitClassification(unit))
@@ -41,15 +42,13 @@ end
 
 local addPin -- (below)
 local function note(name, kind, level, guid, vignette)
-	local key = guid or name
 	local now = GetTime()
 	if addPin then addPin(name, kind, vignette) end
 	local isNew = not seen[name]
 	seen[name] = { name = name, at = now, guid = guid }
-	if not announced[key] or now - announced[key] > ANNOUNCE_AGAIN then
-		announced[key] = now
-		announce(name, kind, level)
-	end
+	local last = lastSeen[name]
+	lastSeen[name] = now
+	if not last or now - last > ANNOUNCE_AGAIN then announce(name, kind, level) end
 	-- A new rare: let the target key know now (it also rebuilds every half second).
 	if isNew and ns.QuestMobsRefresh then ns.QuestMobsRefresh() end
 end

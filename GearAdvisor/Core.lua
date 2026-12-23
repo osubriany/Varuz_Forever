@@ -112,6 +112,8 @@ local SLOT_NAME = {
 }
 -- a weapon in slot 16 that leaves no room for an off-hand
 local TWO_HAND = { INVTYPE_2HWEAPON = true, INVTYPE_RANGED = true, INVTYPE_RANGEDRIGHT = true }
+-- (a wand shares the guns' slot name, but sits in one hand)
+local function twoHand(it) return TWO_HAND[it.equipLoc] and not it.wand or false end
 GA.SLOT_NAME = SLOT_NAME
 local LOC_SLOTS = {
 	INVTYPE_HEAD = { 1 }, INVTYPE_NECK = { 2 }, INVTYPE_SHOULDER = { 3 }, INVTYPE_CLOAK = { 15 },
@@ -416,6 +418,8 @@ local function readItem(link, tip)
 	it = { link = link, id = itemID, name = name, ilvl = ilvl or 0, slots = slots, equipLoc = equipLoc, setID = plain(setID),
 		agi = 0, wdps = 0, sockets = 0, r = { crit = 0, haste = 0, mastery = 0, vers = 0 },
 		procs = {}, flat = 0, flatAoe = 0, notes = {}, setProcs = {} }
+	-- (a tooltip doesn't give the kind; for a class with wands it can only be one)
+	it.wand = equipLoc == "INVTYPE_RANGEDRIGHT" and (subclassID == 19 or (not subclassID and p.weaponSub and p.weaponSub[19])) or nil
 	-- usable by this spec?
 	local usable = true
 	if (slots[1] == 16 or slots[1] == 17) and not p.weapons[equipLoc] then usable = false end
@@ -484,7 +488,7 @@ local function readItem(link, tip)
 		if known.ref and n then scale = n / known.ref
 		else scale = 1.012 ^ ((it.ilvl or known.refIlvl) - known.refIlvl) end
 		it.flat = known.share * p.baseDps * scale
-		it.flatAoe = it.flat * (known.aoe or 1)
+		it.flatAoe = known.aoeShare and known.aoeShare * p.baseDps * scale or it.flat * (known.aoe or 1)
 		it.known = known.note
 		it.knownRank = known.rank
 	else
@@ -723,7 +727,7 @@ function scoreSet(set)
 	local sets, uniques = wipe(S_SETS), wipe(S_UNI)
 	local spend = wipe(S_SPEND)
 	-- a staff (or a bow) leaves the off-hand empty: score the set without it
-	if set[17] and set[16] and TWO_HAND[set[16].equipLoc] then
+	if set[17] and set[16] and twoHand(set[16]) then
 		local s = wipe(S_NO_OH)
 		for slot, it in pairs(set) do if slot ~= 17 then s[slot] = it end end
 		return scoreSet(s)
@@ -907,7 +911,7 @@ local function solve(mode, wornSet, pool, upgraded)
 	end
 	-- a one-hander and an off-hand together (from a staff, either alone is a loss)
 	for _, ca in ipairs(all) do
-		if ca.it.slots[1] == 16 and not TWO_HAND[ca.it.equipLoc] then
+		if ca.it.slots[1] == 16 and not twoHand(ca.it) then
 			for _, cb in ipairs(all) do
 				if cb.it.slots[1] == 17 and not used(cur, ca.key, 16) and not used(cur, cb.key, 17) then
 					local oa, ob = cur[16], cur[17]
@@ -920,7 +924,7 @@ local function solve(mode, wornSet, pool, upgraded)
 	end
 	climb()
 	-- holding a staff: nothing in the off-hand
-	if cur[16] and TWO_HAND[cur[16].it.equipLoc] then cur[17] = nil end
+	if cur[16] and twoHand(cur[16].it) then cur[17] = nil end
 	-- swaps against what you wear
 	local swaps = {}
 	for _, slot in ipairs(SLOTS) do
@@ -1435,6 +1439,7 @@ local function valueOf(p, w, rr, agi, critEff, flat)
 	local v = agi * w.agility + (flat or 0)
 	for _, s in ipairs(SECONDARY) do v = v + goalAdjust(s, effectivePoints(s, math.max(0, rr[s])), w[s], p) end
 	if critEff and critEff > 0 then
+		if p.critEffShare then return v + p.baseDps * p.critEffShare * critEff end -- simmed
 		local cc = critChance()
 		v = v + p.baseDps * cc * (critEff / 100) / (1 + cc)
 	end

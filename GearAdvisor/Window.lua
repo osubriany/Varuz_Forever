@@ -281,7 +281,11 @@ end)
 
 local recheck = flatButton(win, 72, 20, "Re-check")
 recheck:SetPoint("RIGHT", help, "LEFT", -4, 0)
-recheck:SetScript("OnClick", function() GA.Invalidate(true) win:Refresh() end)
+recheck:SetScript("OnClick", function()
+	GA.Invalidate(true)
+	if GA.Loot and #GA.Loot.Problems() > 0 then GA.Loot.Request(true) end
+	win:Refresh()
+end)
 recheck:SetScript("OnEnter", function(self)
 	self:SetBackdropColor(0.18, 0.18, 0.2, 0.9)
 	GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
@@ -991,6 +995,10 @@ local function lootRows(r, mode, p, out)
 	elseif L.state == "reading" or L.state == "scoring" then
 		out[#out + 1] = { text = YELLOW .. (L.state == "reading" and "Reading this season's loot list..." or "Scoring the loot against your sets...") .. "|r" }
 	end
+	for _, job in ipairs(L.Problems()) do
+		out[#out + 1] = { text = YELLOW .. job.name .. (job.problem == "none" and (" isn't in the Adventure Guide at " .. L.Level(job) .. ".|r")
+			or ": the Adventure Guide hasn't sent its loot yet. Trying again in a minute; Re-check tries now.|r") }
+	end
 	if #L.items == 0 then
 		if L.state == "ready" then out[#out + 1] = { text = GREY .. "No loot for your spec found at these levels.|r" } end
 		return
@@ -1184,7 +1192,7 @@ function win:Refresh()
 	if not p then
 		specText:SetText("")
 		verdict:SetText("No profile for your spec yet")
-		verdictSub:SetText("Only Beast Mastery Hunter has one so far.")
+		verdictSub:SetText("Beast Mastery Hunter, Frost Mage and Holy Priest have one.")
 		equipB:Hide()
 		showRows({})
 		return

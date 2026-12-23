@@ -273,24 +273,43 @@ local function raidWarn(msg)
     if ns.db.opts.sound and SOUNDKIT and SOUNDKIT.RAID_WARNING then PlaySound(SOUNDKIT.RAID_WARNING, "Master") end
 end
 
+-- One event can serve many achievements (an Abundance cave has 13 steps): it is
+-- announced once, by its shortest step name. A cave's turn lasts 8 hours.
+local CAVE_QUIET = 7 * 3600
+local function alarmKey(t)
+    if t.poi then return "poi:" .. t.poi[1] .. ":" .. t.poi[2] end
+    if t.wq then return "wq:" .. t.wq end
+    return t.id
+end
+
 function X:CheckAlarms()
     if not (ns.db and ns.db.opts.alarms) then return end
     ns.cdb.alarmSeen = ns.cdb.alarmSeen or {}
     local seen, now = ns.cdb.alarmSeen, time()
+    local events, order = {}, {}
     for _, t in ipairs(ns.Tasks) do
-        if alarmWorthy(t) then
-            local live = ns:IsActive(t) or (t.wq and ns:WorldQuestUp(t.wq))
-            if live and not ns:IsDone(t) then
-                local last = seen[t.id]
-                if not last or now - last > QUIET then
-                    alarmQueue[#alarmQueue + 1] = "|cff40c8f0VAchieve:|r " .. t.name .. " is up!"
-                end
-                seen[t.id] = now
+        if alarmWorthy(t) and not ns:IsDone(t) and (ns:IsActive(t) or (t.wq and ns:WorldQuestUp(t.wq))) then
+            local key = alarmKey(t)
+            local e = events[key]
+            if not e then
+                e = {name = t.name, n = 0, quiet = QUIET}
+                events[key] = e
+                order[#order + 1] = key
             end
+            e.n = e.n + 1
+            if #t.name < #e.name then e.name = t.name end
+            if t.id:find("^ab_") then e.quiet = CAVE_QUIET end
         end
     end
+    for _, key in ipairs(order) do
+        local e, last = events[key], seen[key]
+        if not last or now - last > e.quiet then
+            alarmQueue[#alarmQueue + 1] = "|cff40c8f0VAchieve:|r " .. e.name .. " is up!" .. (e.n > 1 and (" (" .. e.n .. " steps you need)") or "")
+        end
+        seen[key] = now
+    end
     for id, last in pairs(seen) do
-        if now - last > QUIET then seen[id] = nil end
+        if now - last > CAVE_QUIET then seen[id] = nil end
     end
     -- one warning every few seconds so a burst doesn't spam the screen
     if #alarmQueue > 0 and GetTime() - lastAlarm > 4 then

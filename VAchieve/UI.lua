@@ -1530,7 +1530,7 @@ function UI:CreateOptionsTab()
     place(Checkbox(page, "Shrink to the mini card in combat", function() return ns.db.ui.combatMini end,
         function(v) ns.db.ui.combatMini = v end, "While you're in combat the window shows only the current step (like compact mode) and fades a little, then comes back after the fight."))
     place(Checkbox(page, "Auto pick up and hand in route quests", function() return o.autoQuest end,
-        function(v) o.autoQuest = v end, "A quest that is a step on your route is accepted, and handed in once done, as soon as you talk to its quest-giver. Hold Shift to do it by hand. A turn-in with a choice of rewards waits for you to pick."))
+        function(v) o.autoQuest = v end, "A quest that is a step on your route is accepted, and handed in once done, as soon as you talk to its quest-giver. Hold Shift to do it by hand. With a choice of rewards the biggest upgrade is taken; if none is one, you pick. An NPC that offers to skip quests is left to you."))
     place(Checkbox(page, "Lock order (only drop finished steps)", function() return o.lock end,
         function(v) o.lock = v; replan() end, "Turns off re-ordering. New steps are still slotted in cheaply."))
     place(Slider(page, "Planning travel speed", 10, 60, 1, function() return o.speed end,

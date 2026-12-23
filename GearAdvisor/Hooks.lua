@@ -208,6 +208,14 @@ local function paintSheet()
 end
 
 local sheetBtn
+-- on the Character tab always; grey when your spec has no profile yet
+local function showButton()
+	if not sheetBtn then return end
+	local tex = sheetBtn:GetNormalTexture()
+	if tex then tex:SetDesaturated(not on()) end
+	sheetBtn:SetAlpha(on() and 1 or 0.6)
+	sheetBtn:SetShown(PaperDollFrame ~= nil and PaperDollFrame:IsVisible())
+end
 local function sheetButton()
 	if sheetBtn or not CharacterFrame then return end
 	-- a small icon in the title bar, left of the close button (the slot
@@ -224,13 +232,17 @@ local function sheetButton()
 		sheetBtn:SetPoint("TOPRIGHT", CharacterFrame, "TOPRIGHT", -26, -2)
 		sheetBtn:SetFrameLevel((CharacterFrame:GetFrameLevel() or 1) + 20)
 	end
-	sheetBtn:SetShown(PaperDollFrame and PaperDollFrame:IsVisible() and on())
 	sheetBtn:SetNormalTexture("Interface\\Icons\\INV_Misc_Spyglass_03")
 	sheetBtn:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
 	sheetBtn:SetScript("OnClick", function() GA.Toggle() end)
 	sheetBtn:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_TOP")
 		GameTooltip:AddLine("GearAdvisor")
+		if not on() then
+			GameTooltip:AddLine("No gear profile for this spec yet.", 1, 1, 1, true)
+			GameTooltip:Show()
+			return
+		end
 		GameTooltip:AddLine("Green arrow: your " .. GA.MODE_NAME[GA.ViewMode()] .. " set changes that slot.", 1, 1, 1, true)
 		GameTooltip:AddLine("Yellow arrow: only the other set changes it.", 1, 1, 1, true)
 		GameTooltip:AddLine("Socket icon: a gem or enchant to add or change.", 1, 1, 1, true)
@@ -238,6 +250,7 @@ local function sheetButton()
 		GameTooltip:Show()
 	end)
 	sheetBtn:SetScript("OnLeave", GameTooltip_Hide)
+	showButton()
 end
 
 -- (errors go to the error handler, so BugSack shows them, instead of vanishing)
@@ -247,11 +260,13 @@ local function try(fn, ...)
 end
 local sheetEv = CreateFrame("Frame")
 sheetEv:RegisterEvent("PLAYER_LOGIN")
-sheetEv:SetScript("OnEvent", function()
+pcall(sheetEv.RegisterEvent, sheetEv, "PLAYER_SPECIALIZATION_CHANGED")
+sheetEv:SetScript("OnEvent", function(_, event)
+	if event ~= "PLAYER_LOGIN" then showButton() return end
 	try(sheetButton)
 	if not PaperDollFrame then return end
 	PaperDollFrame:HookScript("OnShow", function()
-		if sheetBtn then sheetBtn:SetShown(on()) end
+		showButton()
 		try(paintSheet)
 	end)
 	PaperDollFrame:HookScript("OnHide", function() if sheetBtn then sheetBtn:Hide() end end)

@@ -130,7 +130,7 @@ local FEATURES = {
 	{ key = "xp", short = "compact XP display", label = "XP readout", desc = "Small draggable XP % with rested XP, time to level and tooltip (replaces the XP bar). Hidden at max level", reload = true },
 	{ key = "restedWatch", short = "full rested alerts", label = "Rested XP watch", desc = "Remembers each character's rested XP and whether it logged out resting. At login: a note when this character's rested XP is full, and which of your other characters should be full by now. /varuz rested lists them all" },
 	{ key = "infoBar", short = "location, gold, bags", label = "Info bar", desc = "One line you can drag: where you are, gold, bag space and gear durability. Travel opens a second line with steps, yards swum, yards mounted, and jumps (kept for this character). Mining and Herbalism, once learned, open a count of each ore or herb in your bags. Ctrl+click a line to paste it into chat" },
-	{ key = "questTracker", short = "this zone first, by level", label = "Quest list", desc = "Replaces the game's objective tracker with Zyde's list (the game's tracker only shows dungeon, delve and scenario objectives while this is on): this zone, then other zones folded away; finished quests stay in their zone's list, marked Ready to turn in. The mark on each heading cycles that list: nearest, highest level, lowest level. Finished objective lines are hidden, each quest has a level badge, and it dims in a fight. Click a quest to follow it, right-click to open it, shift-click to link it. World quests and bonus objectives you're in (and world quests you watch) get their own group on top with progress and time left. Quest items get a click button beside the quest, timed quests show the time left, and a finished auto-complete quest completes with a click. Scenarios, achievements and professions stay in the game's tracker, which sits just below this list. Off while Kaliel's Tracker is loaded", conflict = "!KalielsTracker", reload = true },
+	{ key = "questTracker", short = "this zone first, by level", label = "Quest list", desc = "Replaces the game's objective tracker with Zyde's list (the game's tracker only shows dungeon, delve and scenario objectives while this is on): this zone, then other zones folded away; finished quests stay in their zone's list, marked Ready to turn in. The mark on each heading cycles that list: nearest, highest level, lowest level. Finished objective lines are hidden, each quest has a level badge, and it dims in a fight. Click a quest to follow it, right-click to open it, shift-click to link it. World bosses and other group quests get the eye button that searches for a group. World quests and bonus objectives you're in (and world quests you watch) get their own group on top with progress and time left. Quest items get a click button beside the quest, timed quests show the time left, and a finished auto-complete quest completes with a click. Scenarios, achievements and professions stay in the game's tracker, which sits just below this list. Off while Kaliel's Tracker is loaded", conflict = "!KalielsTracker", reload = true },
 	{ key = "hideBars", short = "cleaner action bars", label = "Hide Blizzard bar art", desc = "Hides the action bar art and the bag bar", reload = true },
 	{ key = "hideMicroMenu", short = "game menu buttons", label = "Hide micro menu", desc = "Hides the row of small game menu buttons (character, spellbook, talents, quest log...). Their keybinds still work", reload = true, defaultOff = true },
 	{ key = "barTidy", short = "short keys, no empty slots", label = "Tidy action bars", desc = "Short keybind labels on action buttons (a-1 becomes A1, Mouse Button 4 becomes M4) and empty slots hidden - they show again while you drag a spell or item" },
@@ -149,6 +149,8 @@ local FEATURES = {
 	{ key = "potionReminder", short = "potion during Bloodlust", label = "Light's Potential during Bloodlust", desc = "While Bloodlust (or Heroism, Time Warp, Primal Rage, drums...) is on you, you carry Light's Potential, it is off cooldown and you have not drunk one, its icon shows beside your character" },
 	{ key = "fightReport", short = "grades after each boss", label = "Fight report", desc = "After each dungeon or raid boss (and at the end of a Mythic+ key) a report grades you and every group member: damage for your item level, avoidable damage taken, time alive, interrupts and dispels. It says where the team lost the most (worst mechanics and who got hit, deaths and what killed them, kick share) and who struggled with what. Every report is kept per boss and key, so Trends shows how you, the team and the people you play with are improving. Reads the game's damage meter after the fight. /varuz report, /varuz trends" },
 	{ key = "healerFrames", short = "click to heal", label = "Healer frames", desc = "Click-to-heal party and raid frames, only while your spec is a healer: left heal, right group heal, middle heal over time or shield, Shift-left emergency heal, Shift-right external, Ctrl-left dispel. Shows dispellable debuffs, your heals over time, incoming heals and range. /varuz heal sets the clicks, size and spot; /varuz heal test 5, 20 or 40 previews them. While they're up, the Varuz party and raid frames step aside" },
+	{ key = "pullTimer", short = "/pull and /break", label = "Pull and break timers", desc = "/pull 10 starts a pull timer the whole group sees: people with DBM, with BigWigs or with neither. /break 5 calls a 5 minute break that DBM and BigWigs users see too. 0 cancels either. A bar shows the time left, whoever started it; Shift-drag moves it. Off while DBM or BigWigs is loaded, which show the same timers. Takes a reload to turn on", conflict = { "DBM-Core", "BigWigs" } },
+	{ key = "rezList", short = "click a name to rez", label = "Resurrect list", desc = "In a group, for classes that can resurrect: whoever is dead shows in a small list. Click a name to resurrect them: your battle rez in a fight, your normal one otherwise. The number is the group's battle rezzes left. Drag it outside fights to move it", conflict = "AutoQuest" },
 	{ key = "brezReminder", short = "battle rez when someone dies", label = "Battle rez when someone is dead", desc = "While you or a group member is dead (not released) and a Druid, Death Knight, Warlock or Paladin in the group is alive, a battle rez icon shows beside your character with who died. In raids, Mythic+ and boss fights it shows the shared charges, or the time until the next one. Elsewhere it shows your own battle rez cooldown, or who can rez. Test: /varuz remind test" },
 	-- Bags & loot
 	{ key = "bagWindow", short = "one bag, sorted for you", label = "One bag window", desc = "All your bags in one window, sorted into sections: Junk; General (Perma, Quest, Toys, Container, Keys, Housing, Misc, Other); Gear (Gear, Crafted, Warband = Warbound until equipped, BoE); Prep (Food, Potions, Consumable); Profession (Cooking, Herb, Leather, Ores, Cloth..., Reagents, Recipes). Items work as in the normal bags. Alt-click an item to put it in Perma or take it out. Double-click a heading to fold it. At a banker the bank gets the same window, with a Bank / Warband button: right-click an item in your bags to move it to the side shown, or right-click a group name (Warband, Crafted...) to move all of it. Off while Baganator is loaded", conflict = "Baganator", reload = true },
@@ -174,8 +176,11 @@ local FEATURES = {
 	{ key = "waypointAutoTrack", short = "track new pins", label = "Track new pins", desc = "Under Waypoints. A map pin you place, or one from a chat link you click, is tracked right away" },
 	{ key = "waypointCombatFade", short = "faint in fights", label = "Fade in combat", desc = "Under Waypoints. The marker turns faint while you're in combat" },
 	{ key = "waypointHideVAArrow", short = "one arrow, not two", label = "Hide VAchieve's arrow", desc = "Under Waypoints. VAchieve's own arrow stays hidden: its steps show with this marker instead", defaultOff = true },
+	{ key = "levelPlanner", short = "best next quests by XP per minute", label = "Level planner", desc = "While leveling: measures your XP per hour in quests, dungeons, delves and Timewalking, and plans the next 45 minutes of quests in your zone by XP per minute, travel included. It is planned again whenever something changes, from the game's own quest data and AllTheThings when that's on, so patches don't outdate it. /lp shows or hides the list and an arrow to the next step (drag it to move it): hover a step for why, click to point there, right-click to skip. Compare weighs zones and activities" },
+	{ key = "levelPin", short = "track the next step", label = "Point the way", desc = "Under Level planner. The next step is tracked for you: your own quests are tracked as usual, a quest giver gets a map pin. A pin you or VAchieve placed is left alone" },
+	{ key = "levelAuto", short = "accepts and turns in for you", label = "Take and hand in quests", desc = "Under Level planner. While its list is showing, quests in it are accepted and handed in when you talk to the NPC. With a choice of rewards, the biggest upgrade is taken; if none is an upgrade you pick. An NPC that offers to skip quests is left to you. Hold Shift to do it by hand" },
 	{ key = "flightTimer", short = "time left on flights", label = "Flight timer", desc = "On a flight: a panel near the middle of the screen with where you're going, the time left and a progress bar (drag it to move it; /varuz flighttimer reset puts it back). The flight map's tooltips show each flight's time. Retail has no published times here, so each route is timed on your first flight and known from then on" },
-	{ key = "rares", short = "flash + sound", label = "Rare announcer", desc = "When a rare or rare elite shows up (on a nameplate, as your target or mouseover, or on the minimap), its name flashes on screen, a line goes to chat and a sound plays. Each rare is announced once per 5 minutes. Rares you've just seen come first for the quest mob target key" },
+	{ key = "rares", short = "flash + sound", label = "Rare announcer", desc = "When a rare or rare elite shows up (on a nameplate, as your target or mouseover, or on the minimap), its name flashes on screen, a line goes to chat and a sound plays. Each rare is announced once, then again only after 5 minutes out of sight. Rares you've just seen come first for the quest mob target key" },
 	{ key = "rareMapPins", short = "skull on the map, 5 min", label = "Rares on the map", desc = "Under Rare announcer. Each rare spotted gets a skull on the world map for 5 minutes: at its minimap marker when the game has one, else where you were when you saw it. Click the skull to set a waypoint" },
 	{ key = "questMobKey", short = "a key targets them", label = "Quest mob target key", desc = "A key targets the nearest enemy you still need for a quest objective, or a rare you've just seen (Keybindings > Varuz Forever: Target nearest quest mob or rare; Shift-T on first login if it was free). It reads the nameplates near you, so enemy nameplates must be on. The list is rebuilt out of a fight only" },
 	{ key = "tracking", short = "re-enable after death", label = "Keep tracking after death", desc = "Turns Find Minerals, Find Herbs... back on after you die" },
@@ -183,6 +188,9 @@ local FEATURES = {
 	{ key = "mounts", short = "random favorite mount", label = "Favorite mounts", desc = "A key summons a random mount from the ones you tick with Choose. Tick none and it uses every mount you know. Set the key in Keybindings > Varuz Forever: Random favorite mount" },
 	-- Achievements
 	{ key = "vachieve", short = "step-by-step achievement route", label = "VAchieve", desc = "Routes your missing Midnight achievements in the fastest order from where you stand: a step list, a waypoint arrow, the Week and Progress tabs, tooltip hints on what you still need, and the Hunt Table helper. /va opens it, /va help lists the rest. This was the ZAchieve addon: its saved routes come over the first time", reload = true },
+	{ key = "questAll", short = "not just your guide's", label = "Take and hand in every quest", desc = "Every quest an NPC offers is accepted, and finished ones are handed in, as you talk to them - not just the ones in the level planner or VAchieve. An NPC's quest line of talk is picked too, if there's just one. The biggest upgrade is taken; with no upgrade among the rewards you pick. Hold Shift to do it by hand. Offers to skip quests, quests that flag you for PvP and hand-ins that cost gold are left to you", defaultOff = true, conflict = "AutoQuest" },
+	{ key = "noTalkingHead", short = "no pop-up portraits", label = "Hide talking heads", desc = "The portrait that pops up with a speech at the bottom of the screen stays hidden. You still hear the voice" },
+	{ key = "jumpRelease", short = "space to release", label = "Jump to release spirit", desc = "When you're dead, press jump (space) to release your spirit. Not in the first second and a half, not while someone is resurrecting you, and not in a group during a boss fight, when a battle rez may come" },
 	{ key = "npcKeys", short = "press 1-9 to choose", label = "Number keys for NPC options", desc = "In an NPC's dialog, each choice (quests, gossip lines) gets a small gold number. Press 1-9 to pick it, like a click. Not in a fight. Off while DialogKey is loaded", conflict = "DialogKey_Numy" },
 }
 ns.FEATURES = FEATURES
@@ -219,6 +227,9 @@ ns.ADDONS = {
 	{ name = "SexyMap", title = "SexyMap", used = "While SexyMap is loaded, the Varuz minimap look stays off.", plain = true },
 	{ name = "!KalielsTracker", title = "Kaliel's Tracker", used = "While Kaliel's Tracker is loaded, the Varuz quest list stays off.", plain = true },
 	{ name = "RaidCallouts", title = "RaidCallouts", used = "While RaidCallouts is loaded, it shows the raid callouts and the Varuz ones stay off.", plain = true },
+	{ name = "DBM-Core", title = "Deadly Boss Mods", used = "Raid callouts are timed from its bars. While it's loaded it shows the pull and break timers and Varuz's stay off.", plain = true },
+	{ name = "BigWigs", title = "BigWigs", used = "While BigWigs is loaded it shows the pull and break timers and Varuz's stay off.", plain = true },
+	{ name = "AutoQuest", title = "AutoQuestHelper", used = "While AutoQuestHelper is loaded, Every quest and the Resurrect list stay off. Varuz has all it does now.", plain = true },
 	{ name = "DialogKey_Numy", title = "DialogKey", used = "While DialogKey is loaded, Varuz number keys for NPC options stay off.", plain = true },
 }
 
@@ -233,11 +244,16 @@ function ns.addonState(name)
 end
 
 -- Why a feature can't run right now ("Plater already does this"), or nil.
+local function conflictOf(f)
+	if type(f.conflict) ~= "table" then return f.conflict and addonOn(f.conflict) and f.conflict or nil end
+	for _, name in ipairs(f.conflict) do if addonOn(name) then return name end end
+end
 local function featureBlocked(key)
 	local f = FEATURE_BY_KEY[key]
 	if not f then return nil end
 	if f.needs and not addonOn(f.needs) then return "needs " .. f.needs end
-	if f.conflict and addonOn(f.conflict) then return (f.conflict:match("^[^_]+")) .. " already does this" end
+	local other = conflictOf(f)
+	if other then return (other == "AutoQuest" and "AutoQuestHelper" or other:match("^[^_]+")) .. " already does this" end
 	return nil
 end
 ns.featureBlocked = featureBlocked
@@ -256,7 +272,7 @@ ns.featureWanted = featureWanted
 local function F(key)
 	if not featureWanted(key) then return false end
 	local f = FEATURE_BY_KEY[key]
-	if f and ((f.needs and not addonOn(f.needs)) or (f.conflict and addonOn(f.conflict))) then return false end
+	if f and ((f.needs and not addonOn(f.needs)) or conflictOf(f)) then return false end
 	return true
 end
 ns.F = F
@@ -665,12 +681,13 @@ local CATEGORIES = {
 		"markerWheel",
 		{ "raidCallouts", children = {}, button = { label = "Browse", click = function() if ns.RaidCallouts then ns.RaidCallouts.Toggle() end end } },
 		"guildRoster",
-		"defensiveReminder", "feignReminder", "potionReminder", "brezReminder", "fightReport",
+		"defensiveReminder", "feignReminder", "potionReminder", "brezReminder", "rezList", "pullTimer", "fightReport",
 		{ "healerFrames", children = {}, button = { label = "Set up", click = function() if ns.HealerFrames and ns.HealerFrames.Toggle then ns.HealerFrames.Toggle() end end } },
 	} },
 	{ "Travel", {
 		{ "waypoint", children = { "waypointNavigator", "waypointSound", "waypointClear", "waypointAutoTrack", "waypointCombatFade", "waypointHideVAArrow" } },
-		"mapNotes", "mapShare", "flight", "flightTimer", "tracking", "fishing", "npcKeys", { "rares", children = { "rareMapPins" } }, "questMobKey",
+		{ "levelPlanner", children = { "levelPin", "levelAuto" }, button = { label = "Open", click = function() if ns.LV and ns.LV.Command then ns.LV.Command("") end end } },
+		"mapNotes", "mapShare", "flight", "flightTimer", "tracking", "fishing", "npcKeys", "questAll", "noTalkingHead", "jumpRelease", { "rares", children = { "rareMapPins" } }, "questMobKey",
 		{ "mounts", children = {}, button = { label = "Choose", click = function() if ns.Mounts then ns.Mounts.Toggle() end end } },
 	} },
 	{ "Achievements", {
@@ -683,6 +700,7 @@ local CHILD_LABEL = {
 	hideBars = "Hide bar art", hideMicroMenu = "Hide micro menu", barTidy = "Tidy keys & slots",
 	chatSkin = "Flat look", chatShort = "Short names", chatWhisper = "Whisper alert",
 	restedWatch = "Rested XP watch", guildRepair = "Guild funds first", bagOrder = "Bag order",
+	levelPin = "Point the way", levelAuto = "Take & hand in quests",
 	waypointNavigator = "Off-screen arrow", waypointSound = "Sounds", waypointClear = "Clear pins on arrival",
 	waypointAutoTrack = "Track new pins", waypointCombatFade = "Fade in combat", waypointHideVAArrow = "Hide VAchieve's arrow",
 }
@@ -1178,10 +1196,13 @@ ns.VaruzCommands = {
 	{ cmd = "/varuz perf", about = "Which part of Varuz Forever was slowest since login (for stutter reports). /varuz perf reset clears it; /varuz perf deep times every part (for a stutter Varuz can't name)." },
 	{ cmd = "/varuz errors", about = "Show the last Lua errors from any addon, even with error pop-ups turned off." },
 	{ cmd = "/varuz loot", about = "Loot summary: what the last boss or chest dropped, who got it, every roll, and who it's an upgrade for. /varuz loot demo shows made-up drops." },
+	{ cmd = "/lp", about = "Level planner: show or hide the best next quests by XP per minute, and the arrow. /lp arrow, compare, data, unskip, reset, help (same as /varuz level)." },
 	{ cmd = "/varuz heal", about = "Healer frames: set each click per spec, size, spot and raid order. /varuz heal test 5 | 20 | 40 previews them; /varuz heal unlock to drag, lock when done." },
 	{ cmd = "/varuz report", about = "Fight report: the last boss or key graded, player by player. /varuz trends shows how you and the team are doing over time." },
 	{ cmd = "/varuz night", about = "Tonight's raid or dungeon night at a glance: every boss, pulls, deaths, you pull by pull. Click a boss for its wipe review: what killed you, who died first, what to fix." },
 	{ cmd = "/varuz rc", about = "Raid callouts: every callout by raid, dungeon and boss, with a Test button. /rc turns them on or off." },
+	{ cmd = "/pull <seconds>", about = "Pull timer for the group; works with DBM and BigWigs. /pull is 10 seconds, /pull 0 cancels." },
+	{ cmd = "/break <minutes>", about = "Break timer for the group; works with DBM and BigWigs. /break 0 cancels." },
 	{ cmd = "/varuz ring", about = "Set up the radial ring: drag spells, mounts, macros and items onto it." },
 	{ cmd = "/varuz minimapreset", about = "Put the minimap back in the top-right corner." },
 	{ cmd = "/varuz minimapdebug", about = "Where the minimap and its cluster are, and the saved spot." },
@@ -1190,7 +1211,7 @@ ns.VaruzCommands = {
 	{ cmd = "/varuz bossdebug", about = "Target a mob: what the game tells addons about it." },
 	{ cmd = "/varuz markdebug", about = "What the game says about your target's raid marker." },
 	{ cmd = "/varuz wheeldebug", about = "Whether the marker wheel's macro lines ran." },
-	{ cmd = "/varuz gear [aoe | st | equip [st|aoe] | auto on|off | loadout st|aoe|clear | reset | weight <stat> <n>]", about = "GearAdvisor: your best single-target and AoE sets from what you carry, and what to keep (Beast Mastery Hunter for now)." },
+	{ cmd = "/varuz gear [aoe | st | equip [st|aoe] | auto on|off | loadout st|aoe|clear | reset | weight <stat> <n>]", about = "GearAdvisor: your best single-target and AoE sets from what you carry, and what to keep (Beast Mastery Hunter, Frost Mage and Holy Priest)." },
 	{ cmd = "/varuz flighttimer [reset]", about = "What the flight timer knows; reset puts its panel back in the middle." },
 	{ cmd = "/varuz questheight <pixels>", about = "The tallest the quest list gets before it scrolls. 0 goes to the bottom of the screen." },
 	{ cmd = "/varuz resetquests", about = "Put the quest list back in its default spot." },
@@ -1280,6 +1301,8 @@ SlashCmdList.VARUZFOREVER = function(msg)
 		if ns.GearCommand then ns.GearCommand(msg:match("^gear%s*(.*)$")) end
 	elseif msg:match("^waypoint") then
 		if ns.Waypoint then ns.Waypoint.Command(msg:match("^waypoint%s*(.*)$")) end
+	elseif msg == "level" or msg:match("^level ") then
+		if ns.LV and ns.LV.Command then ns.LV.Command(msg:match("^level%s+(%S+)") or "") end
 	elseif msg:match("^flighttimer") then
 		if ns.FlightTimerCommand then ns.FlightTimerCommand(msg:match("^flighttimer%s+(%S+)")) end
 	elseif msg:match("^questheight") then

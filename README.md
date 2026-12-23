@@ -12,6 +12,9 @@ Type `/varuz` in game to turn features on or off. `/varuz help` lists every comm
 - **Bags & loot:** one sorted bag and bank window, covered below. Also selling junk, a loot feed, fast loot and auto repair (guild funds first, then your own gold).
 - **Groups:** a target marker wheel, raid callouts and a nicer guild roster.
 - **Raid callouts:** a few seconds before a boss ability, its callout ("SOAK IN 5") shows big in the middle of your screen with the raid warning sound; only you see it. It times them from Deadly Boss Mods' bars. `/varuz rc` lists every callout by raid, dungeon and boss, with a Test button for each; `/rc` turns them on or off. While the old RaidCallouts addon is loaded, it shows them instead.
+- **Pull and break timers:** `/pull 10` and `/break 5` (minutes) for the whole group, seen by DBM and BigWigs users and by people with neither; `0` cancels. Off while DBM or BigWigs is loaded.
+- **Resurrect list:** who's dead in your group; click a name to resurrect them, with your battle rez during a fight.
+- **Quests and small helpers:** take and hand in every quest you're offered (off to start with), hide talking heads, and jump to release your spirit.
 - **Travel:** map markers, guild-shared markers, a flight master shortcut, keeping tracking on after death, one-button fishing, a random favorite mount key, and number keys for NPC dialogs.
 - **Achievements:** VAchieve (`/va`), covered below.
 
@@ -84,7 +87,7 @@ Posting stays with Blizzard's own Post button.
 - A new upgrade in your bags is announced in chat.
 - Gems and enchants: for each set it picks the best gem for every socket and enchant for every slot (diminishing returns decide the stats) and lists what to add or change, with the gain. A socket icon marks those slots on the character sheet.
 - Sell is never shown on an item either set wants kept: the best spares for each slot (two for rings and trinkets), anything on the same upgrade track as what you wear, tier, embellished pieces, and effects it can't score.
-- Only Beast Mastery Hunter has a profile so far. See GearAdvisor/PLAN.md.
+- Beast Mastery Hunter, Frost Mage and Holy Priest have profiles. See GearAdvisor/PLAN.md.
 
 ## VAchieve
 

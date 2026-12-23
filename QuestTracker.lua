@@ -607,6 +607,21 @@ local function openInLog(q)
 	if _G.OpenQuestLog then pcall(_G.OpenQuestLog, q.questID) end
 end
 
+-- Quests you can look for a group for (world bosses, group quests): the game's own
+-- eye button and its own click, so the search runs as if from the game's tracker.
+-- (Adding a click handler here would make the group finder distrust it.)
+local function groupQuest(q)
+	if q.ready or (q.questID or 0) <= 0 or not (C_LFGList and C_LFGList.CanCreateQuestGroup) then return false end
+	return plain(safe(C_LFGList.CanCreateQuestGroup, q.questID)) == true
+end
+local function groupButton(r)
+	if r.group == nil then
+		local ok, b = pcall(CreateFrame, "Button", nil, r, "QuestObjectiveFindGroupButtonTemplate")
+		r.group = ok and b or false
+	end
+	return r.group or nil
+end
+
 local function questRow(i)
 	local r = rows[i]
 	if r then return r end
@@ -788,6 +803,18 @@ refresh = function()
 					local ly, shown, lineH = -Q(15), 0, Q(12)
 					-- A fixed width, so a long objective wraps and its real height is known.
 					local lineW = Q(WIDTH) - 4 - (Q(20) + 16) - 4
+					local eye = groupQuest(q) and groupButton(r)
+					local eyeW = eye and Q(22) or 0
+					if eye then
+						eye:SetAttribute("questID", q.questID)
+						eye:SetSize(eyeW, eyeW)
+						if eye.Icon then eye.Icon:SetSize(Q(11), Q(11)) end
+						eye:ClearAllPoints()
+						eye:SetPoint("TOPRIGHT", r, "TOPRIGHT", -6, 1)
+						eye:Show()
+						lineW = lineW - eyeW - 6
+					elseif r.group then r.group:Hide() end
+					r.title:SetPoint("RIGHT", eye and -(eyeW + 10) or -6, 0)
 					for _, o in ipairs(q.objectives) do
 						if not o.done and not q.ready then
 							shown = shown + 1
@@ -818,7 +845,7 @@ refresh = function()
 					end
 					if not (q.ready and q.auto) then r.turnIn:Hide() end
 					for j = shown + 1, #r.lines do r.lines[j]:Hide() end
-					local height = -ly + 4
+					local height = math.max(-ly + 4, eye and eyeW + 3 or 0)
 					r:SetHeight(height)
 					r:ClearAllPoints()
 					r:SetPoint("TOPLEFT", content, "TOPLEFT", 0, y)

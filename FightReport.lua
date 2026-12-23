@@ -215,17 +215,54 @@ function R.MaxSessionID()
 	end
 	return m
 end
-local function sessionsAfter(id)
-	local out = {}
+-- how long a session has run, as far as the game says
+local function sessionDur(id)
+	for _, s in ipairs(sessionList()) do
+		if plain(s.sessionID) == id then return plain(s.durationSeconds) end
+	end
+end
+-- The meter's sessions for a job: those started after it did. A boss pulled
+-- while already fighting (trash dragged in) stays in the session that was
+-- running, so that one counts too when the new ones don't cover the fight and
+-- it grew by about the fight's length meanwhile. nil: nothing fits (yet).
+-- job: { from, fromDur, len, touched = { [id] = updated during the fight } }
+function R.PickSessions(job)
+	if job.from > R.MaxSessionID() then job.from, job.fromDur = 0, nil end -- the meter was reset
+	local out, covered, known = {}, 0, true
 	for _, s in ipairs(sessionList()) do
 		local sid = plain(s.sessionID)
-		if sid and sid > id then out[#out + 1] = sid end
+		if sid and sid > job.from then
+			out[#out + 1] = sid
+			local d = plain(s.durationSeconds)
+			if d then covered = covered + d else known = false end
+		end
 	end
 	table.sort(out)
-	return out
+	local need = job.len and job.len * 0.5
+	if #out > 0 and (not need or not known or covered >= need) then return out end
+	if need and job.from > 0 then
+		local d = sessionDur(job.from)
+		local grew = d and job.fromDur and d - job.fromDur >= need
+		if grew or (d and not job.fromDur and job.touched and job.touched[job.from] and d >= need) then
+			table.insert(out, 1, job.from)
+			return out, true
+		end
+	end
+	return nil, false, out
+end
+-- the one the meter's own window shows as Current, if it's long enough to be the fight
+local CURRENT = "current"
+function R.CurrentFits(job)
+	if not (job.len and C_DamageMeter and C_DamageMeter.GetCombatSessionFromType) then return false end
+	local s = safe(C_DamageMeter.GetCombatSessionFromType, 1, T.dmg)
+	if type(s) ~= "table" or isSecret(s) then return false end
+	local d = plain(s.durationSeconds) or plain(safe(C_DamageMeter.GetSessionDurationSeconds, 1))
+	return type(d) == "number" and d >= job.len * 0.7 and d <= job.len * 1.5 + 15
 end
 local function getSession(id, typ)
-	local s = safe(C_DamageMeter.GetCombatSessionFromID, id, typ)
+	local s
+	if id == CURRENT then s = safe(C_DamageMeter.GetCombatSessionFromType, 1, typ)
+	else s = safe(C_DamageMeter.GetCombatSessionFromID, id, typ) end
 	if type(s) ~= "table" or isSecret(s) or type(s.combatSources) ~= "table" then return nil end
 	return s
 end
@@ -255,7 +292,7 @@ local function collect(ids)
 	for _, id in ipairs(ids) do
 		offsets[id] = dur
 		local s = getSession(id, T.dmg)
-		dur = dur + (s and plain(s.durationSeconds) or 0)
+		dur = dur + (s and plain(s.durationSeconds) or id == CURRENT and plain(safe(C_DamageMeter.GetSessionDurationSeconds, 1)) or 0)
 	end
 	local function rec(src)
 		local guid = plain(src.sourceGUID)
@@ -304,7 +341,9 @@ local function collect(ids)
 		if p.avoid > 0 and C_DamageMeter.GetCombatSessionSourceFromID then
 			p.spells = {}
 			for _, id in ipairs(ids) do
-				local s = safe(C_DamageMeter.GetCombatSessionSourceFromID, id, T.avoid, guid)
+				local s
+				if id == CURRENT then s = safe(C_DamageMeter.GetCombatSessionSourceFromType, 1, T.avoid, guid)
+				else s = safe(C_DamageMeter.GetCombatSessionSourceFromID, id, T.avoid, guid) end
 				if type(s) == "table" and not isSecret(s) and type(s.combatSpells) == "table" then
 					for _, sp in ipairs(s.combatSpells) do
 						local sid, amt = plain(sp.spellID), plain(sp.totalAmount)
@@ -629,7 +668,7 @@ function R.Build(ids, meta, fake)
 	if fake then ok = true end
 	if not ok then print(P .. "fight report skipped: " .. why) return nil end
 	if #ids == 0 and not fake then
-		print(P .. "fight report: no damage meter data for that fight. Is the game's Damage Meter turned on (Options > Gameplay)?")
+		print(P .. ("fight report: the game's damage meter has no session for %s (%s)."):format(meta.name or "that fight", meta.why or "none found"))
 		return nil
 	end
 	local players, dur
@@ -2956,16 +2995,35 @@ local function inKey()
 	return C_ChallengeMode and C_ChallengeMode.IsChallengeModeActive and C_ChallengeMode.IsChallengeModeActive() and true or false
 end
 
-local function buildWaiting()
+local buildWaiting
+function buildWaiting()
 	if InCombatLockdown() then return end
+	local later = {}
 	while #waiting > 0 do
 		local job = table.remove(waiting, 1)
-		local ids = sessionsAfter(job.from)
-		local rep = R.Build(ids, job.meta)
-		if rep then
-			if job.open and on() then R.Show("report")
-			else print(P .. ("fight report for %s saved (/varuz report)."):format(rep.name)) end
+		local ids, shared, some = R.PickSessions(job)
+		if not ids and meterReady() and (job.tries or 0) < 4 then
+			-- not there yet: look again in a second
+			job.tries = (job.tries or 0) + 1
+			later[#later + 1] = job
+		else
+			if not ids and R.CurrentFits(job) then ids = { CURRENT } end
+			ids = ids or some or {}
+			job.meta.why = ("newest %d, was %d at the start, fight %d sec"):format(R.MaxSessionID(), job.from, job.len or 0)
+			R.Finish(job, ids, shared)
 		end
+	end
+	if #later > 0 then
+		for _, job in ipairs(later) do waiting[#waiting + 1] = job end
+		C_Timer.After(1, buildWaiting)
+	end
+end
+function R.Finish(job, ids, shared)
+	local rep = R.Build(ids, job.meta)
+	if rep then
+		if shared then print(P .. "fight report: you were already fighting when the boss started, so its numbers include that trash.") end
+		if job.open and on() then R.Show("report")
+		else print(P .. ("fight report for %s saved (/varuz report)."):format(rep.name)) end
 	end
 end
 local function queueBuild(job)
@@ -2980,10 +3038,23 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5)
 	if event == "PLAYER_LOGIN" then
 		for _, rep in ipairs(db().reports) do pcall(R.Rescore, rep) end
 		for _, e in ipairs({ "ENCOUNTER_START", "ENCOUNTER_END", "CHALLENGE_MODE_START", "CHALLENGE_MODE_COMPLETED",
-			"PLAYER_REGEN_ENABLED", "GROUP_ROSTER_UPDATE", "PLAYER_ENTERING_WORLD", "INSPECT_READY" }) do
+			"PLAYER_REGEN_ENABLED", "GROUP_ROSTER_UPDATE", "PLAYER_ENTERING_WORLD", "INSPECT_READY",
+			"DAMAGE_METER_COMBAT_SESSION_UPDATED", "DAMAGE_METER_RESET" }) do
 			pcall(ev.RegisterEvent, ev, e)
 		end
 		C_Timer.NewTicker(1.5, function() if on() then inspectTick() end end)
+		return
+	end
+	if event == "DAMAGE_METER_COMBAT_SESSION_UPDATED" then
+		-- (often in combat: just note which sessions the boss fight is in)
+		local sid = boss and plain(a2)
+		if sid then boss.touched[sid] = true end
+		return
+	end
+	if event == "DAMAGE_METER_RESET" then
+		-- its numbering may start over: everything from here on is new
+		if boss then boss.from, boss.fromDur = 0, nil end
+		if run then run.from = 0 end
 		return
 	end
 	if not on() then return end
@@ -3004,7 +3075,8 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5)
 	if event == "ENCOUNTER_START" then
 		local kind = instanceKind()
 		if kind == "party" or kind == "raid" then
-			boss = { id = a1, name = a2, diff = a3, size = a4, from = R.MaxSessionID() }
+			local from = R.MaxSessionID()
+			boss = { id = a1, name = a2, diff = a3, size = a4, from = from, fromDur = sessionDur(from), at = GetTime(), touched = {} }
 		end
 		return
 	end
@@ -3022,7 +3094,7 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5)
 			if type(hp) == "number" and type(mx) == "number" and mx > 0 and hp > 0 then bossPct = hp / mx * 100 end
 		end
 		queueBuild({
-			from = boss.from, open = not inKey(),
+			from = boss.from, fromDur = boss.fromDur, touched = boss.touched, len = GetTime() - boss.at, open = not inKey(),
 			meta = { key = key, name = name .. (diffName and (" (" .. diffName .. ")") or ""), diff = diff, kind = "boss",
 				kill = success == 1, raid = kind == "raid", bossPct = bossPct },
 		})

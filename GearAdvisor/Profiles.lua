@@ -258,3 +258,139 @@ ns.GearAdvisorProfiles[257] = {
 		{ match = "creature", note = "Darkmoon Sigil: Hunt (Method puts it on Aln'hara Lantern, the off-hand)" },
 	},
 }
+
+-- Frost Mage (patch 12.1.7, Midnight Season 2). Everything is in estimated DPS.
+--
+-- Sources (read 23 Dec 2026):
+--   * Stat weights: SimulationCraft via MythicSim, 19 Dec 2026: single target
+--     (baseline 238943) and 3-target cleave (277,085; scaled here to the
+--     single-target baseline). Noxxic's own SimC run agrees within 4% (Intellect
+--     66.7, Mastery 44.1, Haste 37.9, Versatility 36.3, Crit 36.2). Wowhead and
+--     Method also put Mastery first, but Crit above Haste; the sims have the
+--     three others within 2% of each other.
+--   * Trinkets: MythicSim's 45-trinket sims, single target and cleave. Its gain
+--     is for the whole trinket, so the item's own stats at these weights are
+--     taken off here: share is the effect alone. Ranks are Wowhead's.
+--     NOT simmed: Twisted Horror's Tendril, first pick in both guides (an
+--     estimate that keeps it first); Stormbound Emblem of Dazar, which sims below
+--     its own stats (channel misused?) but is A tier on Wowhead (set between).
+--   * Tier: Noxxic (SimC, single target): 2-piece 5.6%, 4-piece 4.5% more. No
+--     cleave number is published: the same is used.
+--   * Enchants: MythicSim's enchant sims. Both sims put Rite of the Hash'ey above
+--     Acuity of the Ren'dorei, the guides' pick. Gems: Wowhead.
+--   * Arcanoweave and the item effects at the end: estimates.
+ns.GearAdvisorProfiles[64] = {
+	name = "Frost",
+	primary = "intellect",
+	weightSource = "It weighs what you wear and carry: stat weights and trinkets from SimC (MythicSim, Frost, 12.1.7),",
+	baseDps = 238943,
+	weights = { intellect = 64.60, mastery = 42.96, haste = 36.50, crit = 36.25, vers = 36.05, wdps = 0 },
+	aoeWeights = { intellect = 64.76, mastery = 43.95, crit = 36.20, vers = 36.05, haste = 35.54, wdps = 0 },
+	goals = {},
+	armor = 1,                                   -- Cloth
+	weapons = { INVTYPE_2HWEAPON = true, INVTYPE_WEAPON = true, INVTYPE_WEAPONMAINHAND = true, INVTYPE_HOLDABLE = true, INVTYPE_RANGEDRIGHT = true },
+	weaponSub = { [7] = true, [10] = true, [15] = true, [19] = true }, -- one-hand swords, staves, daggers, wands
+	tier = { [2] = 0.056, [4] = 0.045 },
+	aoeTier = { [2] = 0.056, [4] = 0.045 },
+	socket = 0.004,
+	syncCooldowns = {},    -- Wowhead: on-use trinkets no longer need lining up
+	syncBonus = 1,
+	procUptime = 0.25,
+	defaultPpm = 2,
+	venomUptime = 0.30,
+	procsPerMinute = 2,
+	aoeTargets = 3,        -- cleave: what the sims used
+	maxEmbellish = 2,
+	diamondCritEffPerColor = 0.15,
+	critEffShare = 0.0078, -- DPS per 1% crit effectiveness (Eyes of the Eagle, 2%, sims at 1.56%)
+	gems = {
+		{ id = 240967, name = "Powerful Eversong Diamond", diamond = true, agi = 23, critEffPerColor = 0.15 },
+		{ id = 240983, name = "Indecipherable Eversong Diamond", diamond = true, agi = 32 },
+		{ id = 240898, name = "Flawless Deadly Amethyst", color = "Amethyst", r = { mastery = 16, crit = 7 } },
+		{ id = 240900, name = "Flawless Quick Amethyst", color = "Amethyst", r = { mastery = 16, haste = 7 } },
+		{ id = 240908, name = "Flawless Masterful Garnet", color = "Garnet", r = { crit = 16, mastery = 7 } },
+		{ id = 240892, name = "Flawless Masterful Peridot", color = "Peridot", r = { haste = 16, mastery = 7 } },
+		{ id = 240918, name = "Flawless Masterful Lapis", color = "Lapis", r = { vers = 16, mastery = 7 } },
+	},
+	enchants = {
+		-- (agi = the main stat, Intellect here)
+		[5] = {
+			{ name = "Mark of the Worldsoul", match = "Worldsoul", agi = 50 },
+			{ name = "Mark of the Magister", match = "Magister", flatShare = 0.0114 },
+		},
+		[7] = {
+			{ name = "Sunfire Silk Spellthread", match = "Sunfire", agi = 41 },
+			{ name = "Arcanoweave Spellthread", match = "Arcanoweave", agi = 41 },
+		},
+		[11] = {
+			{ name = "Eyes of the Eagle", match = "Eagle", critEff = 2 },
+			{ name = "Zul'jin's Mastery", match = "Zul'jin's Mastery", r = { mastery = 29 } },
+			{ name = "Silvermoon's Alacrity", match = "Alacrity", r = { haste = 29 } },
+			{ name = "Nature's Fury", match = "Nature's Fury", r = { crit = 29 } },
+			{ name = "Silvermoon's Tenacity", match = "Tenacity", r = { vers = 29 } },
+		},
+		[16] = {
+			{ name = "Rite of the Hash'ey", match = "Hash'ey", flatShare = 0.0148 },
+			{ name = "Arcane Mastery", match = "Arcane Mastery", flatShare = 0.0133 },
+			{ name = "Worldsoul Tenacity", match = "Tenacity", flatShare = 0.0111 },
+			{ name = "Acuity of the Ren'dorei", match = "Ren'dorei", flatShare = 0.0105 },
+			{ name = "Flames of the Sin'dorei", match = "Sin'dorei", flatShare = 0.0024 },
+		},
+		[1] = { { name = "Empowered Rune of Avoidance", match = "Avoidance", noDps = true } },
+		[3] = { { name = "Amirdrassil's Grace", match = "Amirdrassil", noDps = true } },
+		[8] = { { name = "Lynx's Dexterity", match = "Lynx", noDps = true } },
+	},
+	upgradeStep = 3,
+	crestsPerStep = 20,
+	known = {
+		[281215] = { share = 0.0390, refIlvl = 334, aoe = 1.30, rank = "S", note = "S tier (Wowhead), Method's best trinket, strongest in Mythic+: stacking Crit. Not simmed: an estimate" },
+		[270164] = { share = 0.0366, refIlvl = 334, aoe = 1.01, rank = "S", note = "S tier (Wowhead), simmed +8.5%. Gebbo's Bottomless Bag: passive, random stats" },
+		[270167] = { share = 0.0567, refIlvl = 334, aoe = 1.00, rank = "S", note = "S tier (Wowhead), simmed +7.8%. Wavecaller's Seastone: passive Intellect that builds up and down" },
+		[270168] = { share = 0.0590, refIlvl = 334, aoe = 0.94, rank = "A", note = "A tier (Wowhead), simmed +8.5%. Font of Venomous Rage: 2 sec channel, 4 min cooldown" },
+		[270170] = { share = 0.0347, refIlvl = 334, aoe = 1.01, rank = "A", note = "A tier (Wowhead), simmed +8.3%. Vexhul's Everflowing Gland: on-use burst, best on a target at full health" },
+		[273796] = { share = 0.0305, refIlvl = 334, aoe = 1.03, rank = "A", note = "A tier (Wowhead), simmed +7.9%. Vile Vial of Volatile Venom: 2 min on-use random secondary" },
+		[250224] = { share = 0.0775, refIlvl = 334, aoe = 1.026, rank = "A", note = "A tier (Wowhead), simmed +7.8%. Mindpiercer's Sigil: Intellect and damage procs, no stats of its own" },
+		[250215] = { share = 0.0272, refIlvl = 334, aoe = 1.02, rank = "A", note = "A tier (Wowhead), simmed +7.6%. Freightrunner's Flask: 1.5 min on-use Crit" },
+		[250214] = { share = 0.0323, refIlvl = 334, aoe = 1.00, rank = "B", note = "B tier (Wowhead), simmed +8.1%. Lightspire Core: Mastery; the sim assumes you stand in its light" },
+		[250259] = { share = 0.0267, refIlvl = 334, aoe = 0.97, rank = "B", note = "B tier (Wowhead), simmed +7.5%. Sapling of the Dawnroot: summons a helper" },
+		[270161] = { share = 0.0229, refIlvl = 334, aoe = 1.11, rank = "B", note = "B tier (Wowhead), simmed +7.1%. Fang of Umbral Malignance: stacking damage over time" },
+		[270169] = { share = 0.0463, refIlvl = 334, aoe = 1.01, rank = "B", note = "B tier (Wowhead), simmed +6.8%. Hex Lord's Dooming Idol: on-use, stronger the longer you hold it" },
+		[193757] = { share = 0.0159, refIlvl = 334, aoe = 1.02, rank = "B", note = "B tier (Wowhead), simmed +6.4%. Ruby Whelp Shell: a helper you can train" },
+		[251792] = { share = 0.0275, refIlvl = 321, aoe = 1.01, rank = "B", note = "B tier (Wowhead), simmed +7.0%. Glorious Crusader's Keepsake (delves): highest secondary procs" },
+		[274493] = { share = 0.0291, refIlvl = 321, aoe = 0.96, rank = "B", note = "B tier (Wowhead), simmed +7.2%. Effigy of Ula'tek's Faithful: random secondary procs" },
+		[248583] = { share = 0.0228, refIlvl = 321, aoe = 1.03, rank = "B", note = "B tier (Wowhead), simmed +6.6%. Drum of Renewed Bonds (delves): set it to Mastery" },
+		[246304] = { share = 0.0383, refIlvl = 331, aoe = 1.01, rank = "B", note = "B tier (Wowhead), simmed +8.5%. Darkmoon Dominion: Hunt (crafted): simmed first, but uses an embellishment" },
+		[246305] = { share = 0.0354, refIlvl = 331, aoe = 1.03, rank = "B", note = "B tier (Wowhead), simmed +8.2%. Darkmoon Dominion: Blood (crafted): uses an embellishment" },
+		[246307] = { share = 0.0302, refIlvl = 331, aoe = 1.06, rank = "C", note = "C tier (Wowhead), simmed +7.7%. Darkmoon Dominion: Void (crafted): uses an embellishment" },
+		[246306] = { share = 0.0142, refIlvl = 331, aoe = 0.94, rank = "C", note = "C tier (Wowhead), simmed +6.1%. Darkmoon Dominion: Rot (crafted): uses an embellishment" },
+		[241340] = { share = 0.0549, refIlvl = 331, aoe = 1.01, rank = "C", note = "C tier (Wowhead), simmed +7.6%. Magister's Alchemist Stone (crafted): uses an embellishment" },
+		[273794] = { share = 0.0227, refIlvl = 334, aoe = 0.93, rank = "C", note = "C tier (Wowhead), simmed +7.1%. Knot of Writhing Serpents: damage procs" },
+		[158368] = { share = 0.0316, refIlvl = 334, aoe = 0.93, rank = "C", note = "C tier (Wowhead), simmed +8.0%. Sethraliss' Defiled Relic: 2 min damage over time; simmed well above Wowhead's rank" },
+		[251785] = { share = 0.0211, refIlvl = 321, aoe = 0.85, rank = "C", note = "C tier (Wowhead), simmed +6.4%. Void-Reaper's Libram (delves)" },
+		[251784] = { share = 0.0173, refIlvl = 321, aoe = 1.01, rank = "C", note = "C tier (Wowhead), simmed +6.0%. Sylvan Wakrapuku (delves)" },
+		[251786] = { share = 0.0155, refIlvl = 321, aoe = 1.04, rank = "C", note = "C tier (Wowhead), simmed +5.8%. Ever-Collapsing Void Fissure (delves): on-use Haste, slows you" },
+		[251783] = { share = 0.0515, refIlvl = 321, aoe = 1.04, rank = "C", note = "C tier (Wowhead), simmed +5.2%. Lost Idol of the Hash'ey (delves): random Loa buffs" },
+		[274496] = { share = 0.0187, refIlvl = 308, aoe = 1.05, rank = "C", note = "C tier (Wowhead), simmed +3.8%. Ophidian Bone Whistle" },
+		[274497] = { share = 0.0000, refIlvl = 308, aoe = 1.00, rank = "C", note = "C tier (Wowhead), simmed +1.9%. Spirit-Rending Poison" },
+		[251787] = { share = 0.0000, aoeShare = 0.0191, refIlvl = 321, note = "simmed +4.0% on one target, +6.2% in cleave. Sealed Chaos Urn (delves): fears you unless something dies in time" },
+		[264878] = { share = 0.0207, refIlvl = 321, aoe = 0.93, note = "simmed +6.4%. Astalor's Anguish Agitator (delves): 2 min damage" },
+		[252957] = { share = 0.0113, refIlvl = 321, aoe = 0.95, note = "simmed +3.2%. Tangle of Vibrant Vines (delves)" },
+		[270602] = { share = 0.0339, refIlvl = 298, aoe = 0.97, note = "simmed +5.3%. Gladiator's Badge: 1 min on-use Intellect" },
+		[264507] = { share = 0.0109, refIlvl = 295, aoe = 1.04, note = "simmed +4.5%. Crucible of Erratic Energies" },
+		[280123] = { share = 0.0032, refIlvl = 282, aoe = 1.13, note = "simmed +3.3%. Sharp Axe Holster" },
+		[245829] = { share = 0.0193, refIlvl = 220, aoe = 1.02, note = "simmed +3.6%. Darkmoon Deck: Hunt" },
+		[245855] = { share = 0.0170, refIlvl = 220, aoe = 1.05, note = "simmed +3.4%. Darkmoon Deck: Blood" },
+		[245750] = { share = 0.0142, refIlvl = 220, aoe = 1.07, note = "simmed +3.1%. Darkmoon Deck: Void" },
+		[245846] = { share = 0.0034, refIlvl = 220, aoe = 1.22, note = "simmed +2.0%. Darkmoon Deck: Rot" },
+		[273649] = { share = 0.0120, refIlvl = 334, aoe = 1.00, rank = "A", note = "A tier (Wowhead), but simmed at only +4.4%: scored in between. Stormbound Emblem of Dazar: 2 sec channel for Haste" },
+		-- not trinkets (estimates)
+		[268265] = { share = 0.0120, refIlvl = 334, aoe = 1.00, note = "Aqirbane Reliquary: the guides' best neck (random secondary proc)" },
+		[271092] = { share = 0.0070, refIlvl = 334, aoe = 1.00, note = "Jan'thrazet, the Soul Fang: the guides' best weapon (Haste proc)" },
+		[281029] = { share = 0.0030, refIlvl = 334, aoe = 3.00, note = "Band of the Swarmcaller: AoE damage proc" },
+	},
+	rppm = {},
+	embellish = {
+		{ match = "Arcanoweave", ppm = 2, share = 0.009, note = "Arcanoweave Lining: main stat proc for you and an ally (best for Frost, Wowhead and Method)" },
+		{ match = "creature", note = "Darkmoon Sigil: Hunt (Wowhead: only on a crafted weapon)" },
+	},
+}

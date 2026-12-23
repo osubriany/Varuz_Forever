@@ -464,11 +464,19 @@ local CRAFTED_PATTERN = (ITEM_CREATED_BY or "<Made by %s>"):gsub("[%^%$%(%)%.%[%
 
 -- Crafted gear: the game gives it a crafting quality (the tier stars).
 local function craftedQuality(link)
+	if type(link) ~= "string" or ns.isSecret(link) then return nil end
 	local f = C_TradeSkillUI and C_TradeSkillUI.GetItemCraftedQualityByItemInfo
-	if not f or type(link) ~= "string" then return nil end
-	local q = ns.safe(f, link)
-	if ns.isSecret(q) or type(q) ~= "number" or q <= 0 then return nil end
-	return q
+	local q = f and ns.safe(f, link)
+	if not ns.isSecret(q) and type(q) == "number" and q > 0 then return q end
+	return tonumber(link:match("ChatIcon%-Quality[%-%d]*%-Tier(%d)")) -- (its stars, in the link's name)
+end
+-- "Made by" alone isn't enough: quest gear like the Reshii Wraps names you as its
+-- maker too. Only gear from before crafting quality (Dragonflight) goes by it.
+local QUALITY_SINCE = 9
+function ns.BagIsCrafted(link, madeBy, rarity, expansion)
+	if craftedQuality(link) then return true end
+	if not madeBy or ns.isSecret(rarity) or ns.isSecret(expansion) then return false end
+	return type(expansion) == "number" and expansion < QUALITY_SINCE and (rarity or 0) < 6
 end
 
 -- Warbound until equipped, from the game's own check when it has one.
@@ -500,7 +508,7 @@ function scan(bag, slot, info)
 				if text == LOCKED_TEXT then c.locked = true end
 				if text == STARTS_TEXT then c.starts = true end
 				if WUE_TEXT[text] then c.wue = true end
-				if text:find(CRAFTED_PATTERN) then c.crafted = true end
+				if text:find(CRAFTED_PATTERN) then c.madeBy = true end
 				if text == COLLECT.newLook then c.newLook = true end
 				if text == COLLECT.known then c.known = true end
 				if text == COLLECT.cosmetic then c.cosmetic = true end
@@ -527,8 +535,8 @@ function scan(bag, slot, info)
 	end
 	local wue = isWuE(bag, slot)
 	if wue ~= nil then c.wue = wue end
-	if craftedQuality(info.hyperlink) then c.crafted = true end
-	local name, _, _, _, reqLevel, _, _, _, equipLoc, _, sellPrice, classID, _, bindType = ns.safe(getInfoAny, info.hyperlink or info.itemID)
+	local name, _, rarity, _, reqLevel, _, _, _, equipLoc, _, sellPrice, classID, _, bindType, expansion = ns.safe(getInfoAny, info.hyperlink or info.itemID)
+	c.crafted = ns.BagIsCrafted(info.hyperlink, c.madeBy, rarity, expansion) or nil
 	if type(name) ~= "string" or ns.isSecret(name) then
 		-- Not loaded yet. Remember the id so the next info event can re-sort once.
 		local id = info.itemID

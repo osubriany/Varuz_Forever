@@ -526,6 +526,17 @@ local function findMap(name)
 	return mapByName[name]
 end
 
+-- Set a named pin without a chat line (level planner). False if the map allows none.
+function W.Pin(map, x, y, name)
+	if not (C_Map.CanSetUserWaypointOnMap and C_Map.CanSetUserWaypointOnMap(map)) then return false end
+	if name then wayNames[wayKey(map, x, y)] = name end
+	C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(map, x / 100, y / 100))
+	C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+	if ns.VA then ns.VA.pinOwned = nil end
+	arrivedKey = nil
+	return true
+end
+
 function W.Way(msg)
 	msg = (msg or ""):gsub("^%s+", ""):gsub("%s+$", "")
 	if msg == "" then

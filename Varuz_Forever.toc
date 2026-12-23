@@ -35,6 +35,9 @@ RaidCallouts.lua
 Reminders.lua
 FightTips.lua
 FightReport.lua
+PullTimer.lua
+RezList.lua
+SmallHelpers.lua
 Mounts.lua
 NpcKeys.lua
 Guild.lua
@@ -48,6 +51,14 @@ QuestTracker.lua
 Rares.lua
 QuestMobKey.lua
 FlightTimer.lua
+LevelPlanner\Track.lua
+LevelPlanner\Portals.lua
+LevelPlanner\Quests.lua
+LevelPlanner\Travel.lua
+LevelPlanner\Route.lua
+LevelPlanner\Advice.lua
+LevelPlanner\Arrow.lua
+LevelPlanner\Window.lua
 Waypoint.lua
 
 # Bags (phase 5, brought forward)
@@ -89,5 +100,5 @@ VAchieve\Helpers.lua
 VAchieve\Completionist.lua
 VAchieve\StoryData.lua
 VAchieve\Story.lua
-VAchieve\AutoQuest.lua
+QuestAuto.lua
 VAchieve\Abundance.lua

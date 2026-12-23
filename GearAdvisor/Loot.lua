@@ -168,9 +168,13 @@ end
 local function normName(s) return type(s) == "string" and s:lower():gsub("[^%a]", "") or "" end
 
 -- Read one instance's templates from the Guide (the caller keeps and puts back
--- the Guide's own settings). nil when an item hasn't loaded yet: try again.
+-- the Guide's own settings). Second result: "partial" while items are still
+-- loading (or the Guide gave nothing), "none" when it has no such difficulty.
+-- Neither is kept: only a whole template goes in the saved variables.
 local function readTemplate(job)
 	local CE = C_EncounterJournal
+	-- (a key level left set from a dungeon has no raid difficulties)
+	if job.kind == "raid" and CE.SetPreviewMythicPlusLevel then CE.SetPreviewMythicPlusLevel(0) end
 	-- the key level first: the Guide builds a dungeon's links from it
 	if job.kind == "dungeon" and CE.SetPreviewMythicPlusLevel then CE.SetPreviewMythicPlusLevel(job.key or 0) end
 	EJ_SelectInstance(job.ej)
@@ -186,7 +190,7 @@ local function readTemplate(job)
 				if seen and EJ_IsValidInstanceDifficulty(d) then diff = d ok = true break end
 			end
 		end
-		if not ok then return { none = true } end
+		if not ok then return { none = true, bosses = {} }, "none" end
 	end
 	EJ_SetDifficulty(diff)
 	if job.kind == "dungeon" and CE.SetPreviewMythicPlusLevel then CE.SetPreviewMythicPlusLevel(job.key or 0) end
@@ -221,17 +225,19 @@ local function readTemplate(job)
 	end
 	if job.kind == "dungeon" then
 		if EJ_SelectEncounter then pcall(EJ_SelectEncounter, 0) end
-		local s = firstLink()
-		if not s then return nil end
-		tpl.s = s
+		tpl.s = firstLink()
+		if not tpl.s then return tpl, "partial" end
 	else
+		-- every boss each time, so all their items are asked for at once
+		local any, waiting = false, false
 		for _, b in ipairs(tpl.bosses) do
 			if EJ_SelectEncounter then pcall(EJ_SelectEncounter, b.enc) end
 			local s, missing = firstLink()
-			if not s and missing then return nil end
 			b.s = s
+			if s then any = true elseif missing then waiting = true end
 		end
 		if EJ_SelectEncounter then pcall(EJ_SelectEncounter, 0) end
+		if waiting or not any then return tpl, "partial" end
 	end
 	return tpl
 end
@@ -243,13 +249,25 @@ local function readJob(job, allowGuide)
 	local store = tplStore()
 	local key = tplKey(job)
 	local tpl = store[key]
+	if tpl and tpl.none then tpl, store[key] = nil, nil end -- (once kept by mistake)
+	local partial = false
+	job.problem = nil
 	if not tpl then
 		if not allowGuide then return nil, true, nil, true end
-		tpl = readTemplate(job)
-		if not tpl then return {}, true, nil end
-		store[key] = tpl
+		local why
+		tpl, why = readTemplate(job)
+		if not why then store[key] = tpl
+		else
+			partial = true
+			local any = tpl.s
+			for _, b in ipairs(tpl.bosses) do any = any or b.s end
+			-- (some bosses are in: show those meanwhile, the rest at their level)
+			if not any then
+				job.problem = why
+				return {}, true, nil
+			end
+		end
 	end
-	if tpl.none then return {}, nil, nil end
 	local data = GA.LootData and GA.LootData[job.ej]
 	if not data then return {}, nil, tpl.diff end
 	local classID, specID = playerFilter()
@@ -279,12 +297,13 @@ local function readJob(job, allowGuide)
 		-- the Guide's boss for each of ours: by name, else by order
 		local byName = {}
 		for _, b in ipairs(tpl.bosses or {}) do byName[normName(b.name)] = b end
+		-- (a boss with nothing for your spec, or not loaded yet: its neighbour's level)
 		local lastS
+		for _, b in ipairs(tpl.bosses or {}) do lastS = lastS or b.s end
 		for i, db in ipairs(data.bosses) do
 			local gb = byName[normName(db.name)] or (tpl.bosses or {})[i] or {}
 			local enc = gb.enc or -i
 			job.bosses[#job.bosses + 1] = { enc = enc, name = db.name }
-			-- (a boss with nothing for your spec in the Guide: its neighbour's level)
 			local s = gb.s or lastS
 			lastS = s
 			if s then
@@ -295,7 +314,7 @@ local function readJob(job, allowGuide)
 			end
 		end
 	end
-	return out, missing, tpl.diff
+	return out, missing or partial, tpl.diff
 end
 
 local function buildJobs()
@@ -322,6 +341,8 @@ end
 local reader = CreateFrame("Frame")
 reader:Hide()
 local readIdx, tries, retryAt = 1, 0, 0
+local MAX_TRIES = 6 -- 2, 4, 6, 8, 10, 12 s apart
+local lastRead = 0
 local startScore
 
 local function startRead()
@@ -333,6 +354,7 @@ local function startRead()
 	readIdx, tries, retryAt = 1, 0, 0
 	readSig = settingsSig()
 	scoreSig = nil
+	lastRead = GetTime()
 	if #jobs == 0 then
 		wipe(L.items) wipe(L.sources)
 		L.state = "ready"
@@ -373,7 +395,7 @@ reader:SetScript("OnUpdate", function(self)
 		if ok then
 			raw[job] = list or {}
 			job.gotDiff = diff
-			job.missing = (missing and tries < 4) or nil
+			job.missing = (missing and tries < (job.problem == "none" and 2 or MAX_TRIES)) or nil
 			job.err = nil
 		else
 			-- kept for /varuz gear loot
@@ -385,7 +407,7 @@ reader:SetScript("OnUpdate", function(self)
 		return
 	end
 	-- a pass is done: any items still on their way? read just those jobs again
-	-- a little later (2, 4, 6, 8 s), then score whatever arrived
+	-- a little later, then score whatever arrived
 	local waiting = 0
 	for _, job in ipairs(jobs) do if job.waitGuide then waiting = waiting + 1 end end
 	L.waitGuide = waiting
@@ -409,6 +431,13 @@ reader:SetScript("OnUpdate", function(self)
 	end
 	L.state = "reading"
 	self:Hide()
+	for _, job in ipairs(jobs) do
+		if job.problem == "partial" then
+			-- (the window asks again as it refreshes)
+			C_Timer.After(61, function() if GA.OnLootReady then pcall(GA.OnLootReady) end end)
+			break
+		end
+	end
 	startScore()
 end)
 
@@ -678,6 +707,14 @@ function startScore()
 	if GA.OnLootReady then pcall(GA.OnLootReady) end -- (the window drops "waiting")
 end
 
+-- instances whose loot couldn't be read: { job, ... }
+function L.Problems()
+	local out = {}
+	if L.state ~= "ready" then return out end
+	for _, job in ipairs(jobs) do if job.problem or job.err then out[#out + 1] = job end end
+	return out
+end
+
 -- /varuz gear loot: where the loot list stands, job by job
 function L.Status()
 	local P = "|cff33ff99GearAdvisor|r: "
@@ -686,9 +723,10 @@ function L.Status()
 	for _, job in ipairs(jobs) do
 		local tpl = store[tplKey(job)]
 		local bits = {}
-		bits[#bits + 1] = tpl and (tpl.none and "no such difficulty" or "item level stored") or "|cffffd100item level not read yet|r"
+		bits[#bits + 1] = tpl and "item level stored" or "|cffffd100item level not read yet|r"
 		bits[#bits + 1] = raw[job] and (#raw[job] .. " items") or "not read"
 		if job.missing then bits[#bits + 1] = "|cffffd100items still loading|r" end
+		if job.problem then bits[#bits + 1] = "|cffffd100" .. (job.problem == "none" and "the Guide has no such difficulty" or "the Guide gave no items") .. "|r" end
 		if job.waitGuide then bits[#bits + 1] = "|cffffd100waiting for combat / the Guide to close|r" end
 		if job.err then bits[#bits + 1] = "|cffff4040error: " .. job.err .. "|r" end
 		print(("  %s %s: %s"):format(job.name, L.Level(job), table.concat(bits, ", ")))
@@ -702,6 +740,10 @@ function L.Request(force)
 	if force or readSig ~= settingsSig() then startRead() return end
 	if reader:IsShown() then return end
 	if scorer then return end
+	-- an instance that couldn't be read gets another go now and then
+	if GetTime() - lastRead > 60 then
+		for _, job in ipairs(L.Problems()) do if job.problem == "partial" then startRead() return end end
+	end
 	local _, all = GA.Result()
 	local s = L.Settings()
 	if not scoreSig or scoreSig.all ~= all or scoreSig.upgraded ~= (s.upgraded and true or false) or scoreSig.view ~= GA.ViewMode() then
