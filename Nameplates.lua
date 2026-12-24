@@ -506,17 +506,21 @@ local function reactionColor(unit)
 end
 
 -- Health % with one decimal, on your target's plate only. When the game hides
--- the numbers, it can still work the percentage out for us.
-local function updatePct(f, cur, maxv)
-	if not plain(UnitIsUnit(f.unit, "target")) then f.pct:SetText("") return end
-	if plain(UnitIsDeadOrGhost(f.unit)) then f.pct:SetText("") return end
+-- the numbers, it can still work the percentage out for us. The number rolls
+-- down with the bar (ns.RollPct); it starts exact when you pick a new target.
+local function updatePct(f, cur, maxv, snap)
+	if not plain(UnitIsUnit(f.unit, "target")) or plain(UnitIsDeadOrGhost(f.unit)) then
+		ns.RollStop(f.pct)
+		f.pct:SetText("")
+		return
+	end
 	if not isSecret(cur) and not isSecret(maxv) then
-		f.pct:SetFormattedText("%.2f%%", (maxv and maxv > 0) and (cur or 0) / maxv * 100 or 0)
+		ns.RollPct(f.pct, "%.2f%%", (maxv and maxv > 0) and (cur or 0) / maxv * 100 or 0, snap)
 		return
 	end
 	local pct = UnitHealthPercent and CurveConstants and CurveConstants.ScaleTo100
 		and safe(UnitHealthPercent, f.unit, false, CurveConstants.ScaleTo100)
-	if pct == nil or not pcall(f.pct.SetFormattedText, f.pct, "%.2f%%", pct) then f.pct:SetText("") end
+	if pct == nil or not ns.RollPct(f.pct, "%.2f%%", pct, snap) then ns.RollStop(f.pct) f.pct:SetText("") end
 end
 
 -- Smooth bars: the bar eases toward the new health every frame (down and up),
@@ -775,7 +779,7 @@ end
 
 local function updateHealth(f, snap)
 	local cur, maxv = UnitHealth(f.unit), UnitHealthMax(f.unit)
-	updatePct(f, cur, maxv)
+	updatePct(f, cur, maxv, snap)
 	setHealthBar(f.hp, cur, maxv, snap)
 	barColor(f, cur, maxv)
 end
@@ -1365,6 +1369,7 @@ local function unskin(unit)
 	f.unit = nil
 	f:Hide()
 	easing[f.hp], f.hp.cur = nil, nil
+	ns.RollStop(f.pct)
 	containerFor(f, nil)
 	f.useAC = nil
 	if f.plate then

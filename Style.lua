@@ -36,3 +36,65 @@ local function placeEdges(t, f, inset, thick)
 end
 
 ns.newEdges, ns.placeEdges = newEdges, placeEdges
+
+---------------------------------------------------------------------------
+-- Percents that roll: a health percent runs down (or up) through the numbers
+-- in between instead of jumping. In a fight the number is hidden from addons,
+-- so an invisible bar holds it: the game eases that bar, and what it shows
+-- each frame is handed straight to the text, never read here.
+--   ns.RollPct(text, "%.1f%%", percent, snap)  -- snap: no rolling (a new mob)
+--   ns.RollStop(text)                          -- the text is something else now
+---------------------------------------------------------------------------
+do
+	local EASE = Enum and Enum.StatusBarInterpolation and Enum.StatusBarInterpolation.ExponentialEaseOut
+	local ROLL_TIME = 1.5 -- seconds of rolling after the last change, then the exact number
+	local rollers, rolling = {}, {}
+	local ticker = CreateFrame("Frame")
+	ticker:Hide()
+	local function tick(self, elapsed)
+		for fs, r in pairs(rolling) do
+			r.left = r.left - elapsed
+			if r.left <= 0 or not pcall(fs.SetFormattedText, fs, r.fmt, r.bar:GetInterpolatedValue()) then
+				rolling[fs] = nil
+				pcall(fs.SetFormattedText, fs, r.fmt, r.pct)
+			end
+		end
+		if not next(rolling) then self:Hide() end
+	end
+	ticker:SetScript("OnUpdate", ns.PerfWrap and ns.PerfWrap("Rolling health percents", tick) or tick)
+
+	local function rollerFor(fs)
+		local r = rollers[fs]
+		if r then return r end
+		local bar = CreateFrame("StatusBar", nil, UIParent)
+		bar:SetSize(10, 1)
+		bar:SetPoint("CENTER")
+		bar:SetAlpha(0) -- (not hidden: a hidden bar may not ease)
+		bar:EnableMouse(false)
+		bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
+		bar:SetMinMaxValues(0, 100)
+		r = { bar = bar }
+		rollers[fs] = r
+		return r
+	end
+
+	function ns.RollStop(fs)
+		rolling[fs] = nil
+		if rollers[fs] then rollers[fs].live = nil end
+	end
+
+	-- false: the text couldn't take the number
+	function ns.RollPct(fs, fmt, pct, snap)
+		local r = rollerFor(fs)
+		r.fmt, r.pct = fmt, pct
+		if r.live and not snap and EASE and r.bar.GetInterpolatedValue and pcall(r.bar.SetValue, r.bar, pct, EASE) then
+			r.left = ROLL_TIME
+			rolling[fs] = r
+			ticker:Show()
+			return true
+		end
+		rolling[fs] = nil
+		r.live = pcall(r.bar.SetValue, r.bar, pct) or nil
+		return (pcall(fs.SetFormattedText, fs, fmt, pct))
+	end
+end

@@ -369,8 +369,15 @@ local function healthColor(f)
 	return unpack(C.friendly)
 end
 
-local function setHealthText(f, cur, maxv)
+local function setHealthText(f, cur, maxv, snap)
 	local unit, fs = f.unit, f.text
+	-- your target in a fight: the hidden percent rolls down with the bar
+	if unit == "target" and (isSecret(cur) or isSecret(maxv)) and not isOffline(unit) and not isDead(unit) then
+		local pct = UnitHealthPercent and CurveConstants and CurveConstants.ScaleTo100
+			and safe(UnitHealthPercent, unit, false, CurveConstants.ScaleTo100)
+		if pct ~= nil and ns.RollPct(fs, "%.1f%%", pct, snap) then return end
+	end
+	ns.RollStop(fs)
 	if isOffline(unit) then fs:SetText("Offline") return end
 	if isDead(unit) then
 		fs:SetText(plain(UnitIsGhost(unit)) and "Ghost" or "Dead")
@@ -427,7 +434,7 @@ local function updateHealth(f, snap)
 	f.hp:SetStatusBarColor(healthColor(f))
 	-- easing: the bar's animator counts the text down with it
 	if f.hp.onEase and animating[f.hp] and not isDead(unit) and not isOffline(unit) then return end
-	setHealthText(f, cur, maxv)
+	setHealthText(f, cur, maxv, snap)
 end
 
 local function updatePower(f, snap)
@@ -746,8 +753,8 @@ end
 
 local target = createUnitFrame("VaruzForeverTargetFrame", "target", LAYOUT.target)
 -- The target's percent counts down smoothly with its bar instead of jumping
--- a chunk at each hit (only while the game shows real numbers; hidden ones
--- can't be counted).
+-- a chunk at each hit (while the game shows real numbers; hidden ones roll
+-- through ns.RollPct).
 target.hp.onEase = function(cur, maxv)
 	if isDead(target.unit) then return end
 	setHealthText(target, math.floor(cur + 0.5), maxv)

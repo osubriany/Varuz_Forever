@@ -97,6 +97,7 @@ function GA.Weights(mode)
 	local prim = primaryOf(p)
 	if prim ~= "agility" then w.agility = over[prim] or over.agility or base[prim] or base.agility or 0 end
 	w.wdps = w.wdps or 0
+	w.ohdps = w.ohdps or 0 -- (a weapon in the off hand)
 	weightCache[mode] = w
 	return w
 end
@@ -124,6 +125,12 @@ local LOC_SLOTS = {
 	INVTYPE_WEAPON = { 16 }, INVTYPE_WEAPONMAINHAND = { 16 },
 	INVTYPE_HOLDABLE = { 17 }, INVTYPE_WEAPONOFFHAND = { 17 }, INVTYPE_SHIELD = { 17 },
 }
+-- a spec that holds a weapon in each hand (p.dualWield): one-handers go in either
+local EITHER_HAND = { 16, 17 }
+local function fits(it, slot)
+	for _, s in ipairs(it.slots) do if s == slot then return true end end
+	return false
+end
 local ARMOR_SLOT = { [1] = true, [3] = true, [5] = true, [9] = true, [10] = true, [6] = true, [7] = true, [8] = true }
 local TIER_SLOT = { [1] = true, [3] = true, [5] = true, [10] = true, [7] = true }
 local RANK = { Explorer = 1, Adventurer = 2, Veteran = 3, Champion = 4, Hero = 5, Myth = 6 }
@@ -374,11 +381,11 @@ local function readItem(link, tip)
 	if it ~= nil then return it or nil end
 	local p = GA.Profile()
 	if not p then return nil end
-	local name, ilvl, reqLevel, equipLoc, classID, subclassID, setID, _
+	local name, ilvl, reqLevel, equipLoc, classID, subclassID, setID, rarity, _
 	if tip then
 		name, ilvl, equipLoc = tipName, tipIlvl, tipLoc
 	else
-		name, _, _, ilvl, reqLevel, _, _, _, equipLoc, _, _, classID, subclassID, _, _, setID = safe(C_Item.GetItemInfo or GetItemInfo, link)
+		name, _, rarity, ilvl, reqLevel, _, _, _, equipLoc, _, _, classID, subclassID, _, _, setID = safe(C_Item.GetItemInfo or GetItemInfo, link)
 	end
 	GA.readFail = GA.readFail or {}
 	if type(name) ~= "string" or isSecret(name) then GA.readFail[link] = "no item info yet" return nil end -- not loaded yet: try later
@@ -413,6 +420,7 @@ local function readItem(link, tip)
 		if equipLoc and equipLoc ~= "" then items[key] = false end
 		return nil
 	end
+	if p.dualWield and equipLoc == "INVTYPE_WEAPON" then slots = EITHER_HAND end
 	if not tip then ilvl = plain(safe(C_Item.GetDetailedItemLevelInfo or GetDetailedItemLevelInfo, link)) or ilvl end
 	local itemID = (not tip) and tonumber(link:match("item:(%d+)")) or nil
 	it = { link = link, id = itemID, name = name, ilvl = ilvl or 0, slots = slots, equipLoc = equipLoc, setID = plain(setID),
@@ -446,6 +454,8 @@ local function readItem(link, tip)
 		end
 	end
 	if otherPrimary and not hasPrimary then usable = false end
+	-- an artifact weapon's slots are for relics, not gems
+	if classID == 2 and plain(rarity) == 6 then it.sockets = 0 end
 	-- tooltip: track, unique, embellished, red text, effects
 	local known = itemID and p.known[itemID]
 	local data = tip or (C_TooltipInfo and C_TooltipInfo.GetHyperlink and safe(C_TooltipInfo.GetHyperlink, link))
@@ -739,7 +749,8 @@ function scoreSet(set)
 			if spend[tier] > (crestBudget[tier] or 0) then return -math.huge end
 		end
 		agi = agi + it.agi
-		if slot == 16 then wdps = wdps + it.wdps end
+		if slot == 16 then wdps = wdps + it.wdps * w.wdps
+		elseif slot == 17 then wdps = wdps + it.wdps * w.ohdps end
 		sockets = sockets + it.sockets
 		flat = flat + (aoe and it.flatAoe or it.flat)
 		for _, s in ipairs(SECONDARY) do r[s] = r[s] + it.r[s] end
@@ -751,7 +762,7 @@ function scoreSet(set)
 		end
 	end
 	if emb > p.maxEmbellish then return -math.huge end
-	local score = agi * w.agility + wdps * w.wdps + flat + sockets * p.socket * p.baseDps
+	local score = agi * w.agility + wdps + flat + sockets * p.socket * p.baseDps
 	for _, s in ipairs(SECONDARY) do score = score + goalAdjust(s, effectivePoints(s, r[s]), w[s], p) end
 	for _, it in pairs(set) do
 		for _, e in ipairs(it.procs) do score = score + procValue(e, r, w) end
@@ -783,14 +794,25 @@ GA.ScoreSet = scoreSet
 ---------------------------------------------------------------------------
 -- What you have: worn, and in your bags
 ---------------------------------------------------------------------------
+-- Second result: slots holding something the game hasn't sent the details of yet.
+-- Those aren't empty: anything at all would look like an upgrade there.
 local function worn()
-	local set = {}
+	local set, unread = {}, nil
 	for _, slot in ipairs(SLOTS) do
 		local link = GetInventoryItemLink("player", slot)
 		local it = link and readItem(link)
-		if it then set[slot] = it end
+		if it then set[slot] = it
+		else
+			local id = plain(safe(GetInventoryItemID, "player", slot)) or (type(link) == "string" and not isSecret(link) and tonumber(link:match("item:(%d+)")))
+			if id then
+				unread = unread or {}
+				unread[slot] = true
+				if link and not isSecret(link) then items[link] = nil end -- (worn, so it is gear: read it afresh)
+				safe(C_Item.RequestLoadItemDataByID, id)
+			end
+		end
 	end
-	return set
+	return set, unread
 end
 
 local function measureOther(set)
@@ -845,7 +867,8 @@ local finish -- (below: gems and enchants)
 local function minGain(p) return math.max(0.5, (p and p.baseDps or 0) * 0.0005) end
 GA.MinGain = minGain
 
-local function solve(mode, wornSet, pool, upgraded)
+-- `locked`: slots whose worn piece couldn't be read; nothing is suggested there.
+local function solve(mode, wornSet, pool, upgraded, locked)
 	local p = GA.Profile()
 	local MIN = minGain(p)
 	scoring = mode
@@ -874,7 +897,7 @@ local function solve(mode, wornSet, pool, upgraded)
 			local gain, move = 0, nil
 			for _, c in ipairs(all) do
 				for _, slot in ipairs(c.it.slots) do
-					if cur[slot] ~= c and not used(cur, c.key, slot) then
+					if cur[slot] ~= c and not (locked and locked[slot]) and not used(cur, c.key, slot) then
 						local old = cur[slot]
 						cur[slot] = c
 						local s = scoreSet(setOf(cur))
@@ -895,7 +918,7 @@ local function solve(mode, wornSet, pool, upgraded)
 	for i = 1, #tierSlots do
 		for j = i + 1, #tierSlots do
 			local a, b = tierSlots[i], tierSlots[j]
-			for _, ca in ipairs(all) do
+			for _, ca in ipairs(locked and (locked[a] or locked[b]) and {} or all) do
 				if ca.it.slots[1] == a and ca.it.setID then
 					for _, cb in ipairs(all) do
 						if cb.it.slots[1] == b and cb.it.setID == ca.it.setID and not used(cur, ca.key, a) and not used(cur, cb.key, b) then
@@ -909,11 +932,12 @@ local function solve(mode, wornSet, pool, upgraded)
 			end
 		end
 	end
-	-- a one-hander and an off-hand together (from a staff, either alone is a loss)
-	for _, ca in ipairs(all) do
+	-- a one-hander and an off-hand together (from a staff, either alone is a loss;
+	-- with two weapons, trading hands is two moves at once too)
+	for _, ca in ipairs(locked and (locked[16] or locked[17]) and {} or all) do
 		if ca.it.slots[1] == 16 and not twoHand(ca.it) then
 			for _, cb in ipairs(all) do
-				if cb.it.slots[1] == 17 and not used(cur, ca.key, 16) and not used(cur, cb.key, 17) then
+				if ca.key ~= cb.key and fits(cb.it, 17) then
 					local oa, ob = cur[16], cur[17]
 					cur[16], cur[17] = ca, cb
 					local s = scoreSet(setOf(cur))
@@ -933,6 +957,13 @@ local function solve(mode, wornSet, pool, upgraded)
 			local single = {}
 			for s, cc in pairs(cur) do single[s] = cc end
 			single[slot] = wornSet[slot] and { it = wornSet[slot], key = "w" .. slot } or nil
+			-- what it replaces only changes hands (or fingers): undo that move too
+			for s, cc in pairs(cur) do
+				if s ~= slot and cc.worn == slot then
+					single[s] = wornSet[s] and wornSet[s] ~= c.it and { it = wornSet[s], key = "w" .. s } or nil
+					if c.worn == s then single[s] = { it = c.it, key = c.key } end
+				end
+			end
 			local without = scoreSet(setOf(single))
 			swaps[#swaps + 1] = { slot = slot, cand = c, from = wornSet[slot], gain = best - without }
 		end
@@ -953,7 +984,7 @@ local function solve(mode, wornSet, pool, upgraded)
 	end
 	-- keep / sell: each bag item's value swapped into this mode's best set
 	local keep = {}
-	local NEED = { [11] = 2, [13] = 2 }
+	local NEED = { [11] = 2, [13] = 2, [16] = p.dualWield and 2 or nil }
 	local bySlotGroup = {}
 	for _, c in ipairs(pool) do
 		local bestHere = -math.huge
@@ -1009,10 +1040,23 @@ local function solve(mode, wornSet, pool, upgraded)
 		spareFloor = spareFloor, wornTrack = wornTrack }
 end
 
+local unreadTries, holdUntil, holding = 0, 0, false
+local MAX_UNREAD = 20 -- half a second apart
+local startSolve
 local function solveAll()
 	local res, kAll = {}, {}
 	if not GA.Profile() then results, keepAll = res, kAll return end
-	local wornSet = worn()
+	local wornSet, locked = worn()
+	if locked and unreadTries < MAX_UNREAD then
+		-- look again shortly; what's on show stays until then
+		unreadTries = unreadTries + 1
+		holding, dirty, holdUntil = true, true, GetTime() + 0.5
+		C_Timer.After(0.5, function() if dirty and not solver and not InCombatLockdown() then startSolve() end end)
+		return
+	end
+	unreadTries = 0
+	-- (a weapon that can't be read may fill both hands)
+	if locked and (locked[16] or locked[17]) then locked[16], locked[17] = true, true end
 	measureOther(wornSet)
 	local pool = candidates()
 	-- the same pieces upgraded with the crests you hold (worn ones too, so a
@@ -1023,7 +1067,8 @@ local function solveAll()
 	for _, c in ipairs(pool) do upgradeVariants(upgraded, c, p) end
 	for slot, it in pairs(wornSet) do upgradeVariants(upgraded, { it = it, worn = slot, key = "w" .. slot }, p) end
 	for _, mode in ipairs(MODES) do
-		res[mode] = solve(mode, wornSet, pool, upgraded)
+		res[mode] = solve(mode, wornSet, pool, upgraded, locked)
+		res[mode].locked = locked
 		res[mode].pool, res[mode].worn = pool, wornSet
 		local ok, err = pcall(finish, mode, res[mode], wornSet)
 		if not ok then geterrorhandler()(err) end
@@ -1054,9 +1099,8 @@ function GA.ViewMode() return db().mode == "aoe" and "aoe" or "st" end
 -- Never solves on the spot: it starts a background solve (a few ms each
 -- frame, out of combat) and returns the last result meanwhile. Tooltips and
 -- bag repaints ask often; a solve there was the 100-600 ms hitch.
-local startSolve
 function GA.Result(mode)
-	if (dirty or not next(results)) and not solver and not InCombatLockdown() then startSolve() end
+	if (dirty or not next(results)) and not solver and GetTime() >= holdUntil and not InCombatLockdown() then startSolve() end
 	return results[mode or GA.ViewMode()], results
 end
 function GA.Solving() return solver ~= nil end
@@ -1156,6 +1200,31 @@ end
 -- Any item against your sets: quest rewards, the Great Vault, the
 -- Adventure Guide, upgrades. All in DPS against that mode's best set.
 ---------------------------------------------------------------------------
+-- The best score with `it` in one of its slots of `set` (put back after), and that
+-- slot. A new main-hand weapon may send the old one to the off hand.
+local function bestPlace(set, it, locked)
+	local best, at = -math.huge, nil
+	local function try(slot)
+		local s = scoreSet(set)
+		if s > best then best, at = s, slot end
+	end
+	for _, slot in ipairs(it.slots) do
+		if not (locked and locked[slot]) then
+			local old = set[slot]
+			set[slot] = it
+			try(slot)
+			if slot == 16 and it.slots == EITHER_HAND and old and old.slots == EITHER_HAND and not (locked and locked[17]) then
+				local off = set[17]
+				set[17] = old
+				try(slot)
+				set[17] = off
+			end
+			set[slot] = old
+		end
+	end
+	return best, at
+end
+
 -- Best gain from putting `it` (a readItem table) into `mode`'s best set, over
 -- the slots it fits. Returns gain (DPS), slot. nil when it can't go in.
 local function gainOf(it, mode)
@@ -1165,16 +1234,10 @@ local function gainOf(it, mode)
 	for slot, c in pairs(r.best) do set[slot] = c.it end
 	local was = scoring
 	scoring = mode
-	local bestGain, bestSlot = nil, nil
-	for _, slot in ipairs(it.slots) do
-		local old = set[slot]
-		set[slot] = it
-		local s = scoreSet(set)
-		set[slot] = old
-		if s > -math.huge and (not bestGain or s - r.score > bestGain) then bestGain, bestSlot = s - r.score, slot end
-	end
+	local s, bestSlot = bestPlace(set, it, r.locked)
 	scoring = was
-	return bestGain, bestSlot
+	if not bestSlot then return nil end
+	return s - r.score, bestSlot
 end
 
 -- An item link against both sets: { st = {gain, slot, pct}, aoe = {...} }, it.
@@ -1239,16 +1302,10 @@ function GA.GainForItemMaxed(it, mode)
 	if mb.score == -math.huge then return nil end
 	local was = scoring
 	scoring = mode
-	local bestGain, bestSlot
-	for _, slot in ipairs(it.slots) do
-		local old = mb.set[slot]
-		mb.set[slot] = it
-		local s = scoreSet(mb.set)
-		mb.set[slot] = old
-		if s > -math.huge and (not bestGain or s - mb.score > bestGain) then bestGain, bestSlot = s - mb.score, slot end
-	end
+	local s, bestSlot = bestPlace(mb.set, it, r.locked)
 	scoring = was
-	if not bestGain then return nil end
+	if not bestSlot then return nil end
+	local bestGain = s - mb.score
 	return bestGain, bestSlot, bestGain / p.baseDps * 100
 end
 
@@ -1300,6 +1357,8 @@ function GA.Explain(it, slot, mode)
 	if not (p and r and it) then return "" end
 	local set = {}
 	for s, c in pairs(r.best) do set[s] = c.it end
+	-- already in the best set (a suggested swap): compare with what you wear there
+	if set[slot] == it and r.worn then set[slot] = r.worn[slot] end
 	local old = set[slot]
 	local was = scoring
 	scoring = mode
@@ -1315,7 +1374,8 @@ function GA.Explain(it, slot, mode)
 	local function pc(v) return v / p.baseDps * 100 end
 	local parts = {}
 	local agi = (it.agi - (old and old.agi or 0)) * w.agility
-	if slot == 16 then agi = agi + (it.wdps - (old and old.wdps or 0)) * w.wdps end
+	local perDps = slot == 16 and w.wdps or slot == 17 and w.ohdps or 0
+	agi = agi + (it.wdps - (old and old.wdps or 0)) * perDps
 	local eff = (aoe and it.flatAoe or it.flat) - (old and (aoe and old.flatAoe or old.flat) or 0)
 	for _, e in ipairs(it.procs) do eff = eff + procValue(e, rA, w) end
 	for _, e in ipairs(old and old.procs or {}) do eff = eff - procValue(e, rB, w) end
@@ -1330,7 +1390,7 @@ function GA.Explain(it, slot, mode)
 	local function add(v, label)
 		if math.abs(pc(v)) >= 0.05 then parts[#parts + 1] = ("%+.1f%% %s"):format(pc(v), label) end
 	end
-	add(agi, (slot == 16 and (w.wdps or 0) > 0) and (GA.PrimaryName() .. " and weapon damage") or GA.PrimaryName())
+	add(agi, perDps > 0 and (GA.PrimaryName() .. " and weapon damage") or GA.PrimaryName())
 	add(stats, "secondary stats (after DR)")
 	add(eff, it.known and "effect (calibrated)" or "effect")
 	add(tier, ("tier (%d to %d pieces)"):format(tierB, tierA))
@@ -1429,6 +1489,14 @@ GA.NewUpgrades = newUpgrades
 ---------------------------------------------------------------------------
 local ENCHANT_GROUP = { [5] = 5, [7] = 7, [11] = 11, [12] = 11, [16] = 16, [1] = 1, [3] = 3, [8] = 8 }
 
+-- (a weapon in the off hand takes a weapon enchant; a held item takes none)
+local function enchantGroup(slot, it)
+	if slot == 17 then
+		return (it.equipLoc == "INVTYPE_WEAPON" or it.equipLoc == "INVTYPE_WEAPONOFFHAND") and 16 or nil
+	end
+	return ENCHANT_GROUP[slot]
+end
+
 -- Value of totals: Agility, secondary ratings (after DR and goals), crit
 -- effectiveness (crits deal X% more), and flat DPS.
 local function critChance()
@@ -1460,8 +1528,8 @@ local function sameStats(e, o)
 end
 
 -- The profile's option an existing enchant is (by its name, or same stats).
-local function optionFor(p, slot, e)
-	local g = ENCHANT_GROUP[slot]
+local function optionFor(p, slot, it, e)
+	local g = enchantGroup(slot, it)
 	for _, o in ipairs(g and p.enchants[g] or {}) do
 		if (o.match and e.text and e.text:find(o.match, 1, true)) or sameStats(e, o) then return o end
 	end
@@ -1499,7 +1567,7 @@ function finish(mode, r, wornSet)
 			local e = c.it.ench
 			if e then
 				-- a known enchant counts as the profile says (its tooltip may only name it)
-				local o = optionFor(p, slot, e)
+				local o = optionFor(p, slot, c.it, e)
 				local er, ea, ece = e.r, e.agi or 0, e.critEff or 0
 				if o and next(er) == nil and ea == 0 and ece == 0 then er, ea, ece = o.r or {}, o.agi or 0, o.critEff or 0 end
 				for s, v in pairs(er) do rr[s] = rr[s] + v end
@@ -1522,7 +1590,7 @@ function finish(mode, r, wornSet)
 	local slots = {} -- { kind = "socket"|"ench", slot, it, index }
 	for slot, c in pairs(r.best) do
 		for i = 1, (c.it.sockets or 0) do slots[#slots + 1] = { kind = "socket", slot = slot, it = c.it, index = i } end
-		local g = ENCHANT_GROUP[slot]
+		local g = enchantGroup(slot, c.it)
 		if g and p.enchants[g] then slots[#slots + 1] = { kind = "ench", slot = slot, it = c.it, group = g } end
 	end
 	local colors, haveDiamond, powerful = {}, false, false
@@ -1693,6 +1761,7 @@ driver:SetScript("OnUpdate", function(self)
 		solver = nil
 		scoring = nil
 		self:Hide()
+		if holding then holding = false return end -- (waiting for item details)
 		solved()
 		-- something changed while it ran: go again
 		if dirty then startSolve() end
@@ -1731,6 +1800,7 @@ ev:SetScript("OnEvent", function(_, event)
 	end
 	if event == "PLAYER_SPECIALIZATION_CHANGED" or event == "PLAYER_LEVEL_UP" then wipe(items) wipe(weightCache) end
 	dirty = true
+	unreadTries = 0
 	lastEvent = GetTime()
 	if waiting then return end
 	waiting = true

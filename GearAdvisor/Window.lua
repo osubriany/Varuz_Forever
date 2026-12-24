@@ -128,7 +128,10 @@ local function equipPieces(list, after)
 	if InCombatLockdown() then print(P .. "not in a fight") return end
 	if busy then return end
 	local queue = {}
-	for _, s in ipairs(list) do queue[#queue + 1] = s end
+	-- pieces you wear change hands (or fingers) first: a piece from the bags put on
+	-- before that would push them into the bags
+	for _, s in ipairs(list) do if not s.cand.bag then queue[#queue + 1] = s end end
+	for _, s in ipairs(list) do if s.cand.bag then queue[#queue + 1] = s end end
 	busy = true
 	local function step()
 		if InCombatLockdown() then busy = false print(P .. "stopped: you entered combat") return end
@@ -154,7 +157,8 @@ local function equipPieces(list, after)
 				end
 			end
 			if found then EquipCursorItem(s.slot) end
-		elseif c.worn then
+		elseif c.worn and GetInventoryItemLink("player", s.slot) ~= c.it.link
+			and GetInventoryItemLink("player", c.worn) == c.it.link then -- (trading hands moves both at once)
 			PickupInventoryItem(c.worn)
 			EquipCursorItem(s.slot)
 		end
@@ -1192,7 +1196,7 @@ function win:Refresh()
 	if not p then
 		specText:SetText("")
 		verdict:SetText("No profile for your spec yet")
-		verdictSub:SetText("Beast Mastery Hunter, Frost Mage and Holy Priest have one.")
+		verdictSub:SetText("Beast Mastery Hunter, Frost Mage, Havoc Demon Hunter and Holy Priest have one.")
 		equipB:Hide()
 		showRows({})
 		return

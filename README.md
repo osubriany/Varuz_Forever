@@ -87,7 +87,7 @@ Posting stays with Blizzard's own Post button.
 - A new upgrade in your bags is announced in chat.
 - Gems and enchants: for each set it picks the best gem for every socket and enchant for every slot (diminishing returns decide the stats) and lists what to add or change, with the gain. A socket icon marks those slots on the character sheet.
 - Sell is never shown on an item either set wants kept: the best spares for each slot (two for rings and trinkets), anything on the same upgrade track as what you wear, tier, embellished pieces, and effects it can't score.
-- Beast Mastery Hunter, Frost Mage and Holy Priest have profiles. See GearAdvisor/PLAN.md.
+- Beast Mastery Hunter, Frost Mage, Havoc Demon Hunter and Holy Priest have profiles. See GearAdvisor/PLAN.md.
 
 ## VAchieve
 
