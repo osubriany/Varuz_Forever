@@ -479,6 +479,7 @@ scroller:SetScript("OnMouseWheel", function(self, delta)
 	self:SetVerticalScroll(math.min(max, math.max(0, self:GetVerticalScroll() - delta * 40)))
 	win.more:SetShown(self:GetVerticalScroll() < max - 2)
 	win.UpdateBar()
+	GA.Apply.Uncover()
 end)
 -- "more below" hint
 win.more = win:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -539,6 +540,7 @@ local function newRow()
 	b.act:SetPoint("RIGHT", -4, 0)
 	b.act:SetScript("OnClick", function(self) if self.fn then self.fn() end end)
 	b.act:SetScript("OnEnter", function(self)
+		if self.arm then GA.Apply.Cover(self, self.arm) end -- (an enchant: the secure button takes the click)
 		if not self.tip then return end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		-- (AddLine: SetText's color arguments changed and threw here)
@@ -558,6 +560,7 @@ local function paintRow(b, e, y)
 	b:SetPoint("TOPLEFT", 0, -y)
 	b:SetPoint("RIGHT", inner, "RIGHT")
 	b.link, b.tip, b.tipTitle = e.link, e.tip, e.tipTitle
+	b.act.arm = nil
 	b.icon:Hide() b.gain:Hide() b.act:Hide() b.line:Hide() b.sub:Hide()
 	b.title:ClearAllPoints() b.sub:ClearAllPoints() b.gain:ClearAllPoints()
 	b.title:SetFontObject("GameFontHighlight")
@@ -603,8 +606,17 @@ local function paintRow(b, e, y)
 		b.title:SetPoint("RIGHT", -110, 0)
 		b.title:SetText(e.header)
 		b.line:Show()
+		if e.act then
+			b.act:SetText(e.act.label)
+			b.act.fn, b.act.tip, b.act.arm = e.act.fn, e.act.tip, e.act.arm
+			b.act:SetSize(110, 20)
+			b.act:ClearAllPoints()
+			b.act:SetPoint("BOTTOMRIGHT", -4, 5)
+			b.act:SetEnabled(not e.act.disabled)
+			b.act:Show()
+		end
 		if e.right then
-			b.gain:SetPoint("BOTTOMRIGHT", -4, 6)
+			b.gain:SetPoint("BOTTOMRIGHT", e.act and -122 or -4, 6)
 			b.gain:SetText(e.right)
 			b.gain:Show()
 		end
@@ -625,7 +637,10 @@ local function paintRow(b, e, y)
 	local right = -6
 	if e.act then
 		b.act:SetText(e.act.label)
-		b.act.fn, b.act.tip = e.act.fn, e.act.tip
+		b.act.fn, b.act.tip, b.act.arm = e.act.fn, e.act.tip, e.act.arm
+		b.act:SetSize(64, 20)
+		b.act:ClearAllPoints()
+		b.act:SetPoint("RIGHT", -4, 0)
 		b.act:SetEnabled(not e.act.disabled)
 		b.act:Show()
 		right = -74
@@ -665,6 +680,7 @@ local function paintRow(b, e, y)
 end
 
 local function showRows(list)
+	GA.Apply.Uncover() -- (the buttons under it are about to move)
 	local y = 0
 	local made = false
 	for i, e in ipairs(list) do
@@ -703,6 +719,29 @@ end
 local function iconOf(it)
 	if not it then return nil end
 	return (it.id and C_Item.GetItemIconByID and C_Item.GetItemIconByID(it.id)) or 134400
+end
+-- The Apply button of a gem or enchant that's in your bags
+local function applyAct(t, label)
+	local busy = GA.Apply.Busy(t)
+	if GA.Apply.Sure(t) then label = "Sure?" elseif busy then label = "..." end
+	local tip = t.kind == "gem"
+		and (t.fromID and ("Puts %s in, in place of %s, which is destroyed. It asks once more."):format(t.to, t.from) or ("Puts %s in the empty socket."):format(t.to))
+		or ("Puts %s on your %s."):format(t.to, GA.SLOT_NAME[t.at]:lower()) .. (t.from and " The game asks before it replaces the one you have." or "")
+	return { label = label or "Apply", tip = tip, disabled = busy or GA.Apply.Busy(), arm = t.kind == "ench" and t or nil,
+		-- (a click that gets here on an enchant means the secure button couldn't be shown)
+		fn = function()
+			if t.kind == "gem" then return GA.Apply.Gem(t) end
+			local why = GA.Apply.Blocked(t)
+			if why then print(P .. why) end
+		end }
+end
+-- "Apply next (3)": press it again and again
+local function applyNext(mode)
+	local t, n = GA.Apply.Next(mode)
+	if not t then return nil end
+	local act = applyAct(t, ("Apply next (%d)"):format(n))
+	act.tip = act.tip .. "\nKeep pressing: each press does the next one you have in your bags."
+	return act
 end
 local function plainName(it)
 	return it and (it.name or (it.link and it.link:match("%[(.-)%]"))) or "empty"
@@ -769,21 +808,26 @@ local function planRows(r, all, mode, p, out)
 			}
 		end
 	end
-	-- 3. gems and enchants
-	if r.todo and #r.todo > 0 then
+	-- 3. gems and enchants: the ones in your bags first, with a button that puts them on
+	local list = r.todo and GA.Apply.List(r.mode) or {}
+	if #list > 0 then
 		local dps = 0
-		for _, t in ipairs(r.todo) do if not t.noDps then dps = dps + 1 end end
+		for _, t in ipairs(list) do if not t.noDps then dps = dps + 1 end end
 		out[#out + 1] = { gap = 6 }
-		out[#out + 1] = { header = "Gems and enchants", right = dps > 0 and (GREEN .. ("%+.1f%%|r " .. GREY .. "once done|r"):format(r.finishPct or 0)) or nil }
-		for i, t in ipairs(r.todo) do
-			if i > 16 then out[#out + 1] = { text = GREY .. ("...and %d more"):format(#r.todo - 16) .. "|r" } break end
+		out[#out + 1] = { header = "Gems and enchants", right = dps > 0 and (GREEN .. ("%+.1f%%|r " .. GREY .. "once done|r"):format(r.finishPct or 0)) or nil,
+			act = applyNext(r.mode) }
+		for i, t in ipairs(list) do
+			if i > 16 then out[#out + 1] = { text = GREY .. ("...and %d more"):format(#list - 16) .. "|r" } break end
 			local base = t.it and (t.it.base or t.it)
 			local text = t.text:gsub("^%l", string.upper)
 			out[#out + 1] = {
 				link = base and base.link, icon = iconOf(base), dim = t.noDps,
 				title = (t.noDps and DIM or "|cffffffff") .. text .. "|r",
 				sub = GA.SLOT_NAME[t.slot] .. (base and ("  " .. GREY .. "on|r " .. (base.link or plainName(base))) or "")
-					.. (t.noDps and ("  " .. DIM .. "(no " .. (GA.Throughput() == "HPS" and "healing" or "damage") .. ": optional)|r") or ""),
+					.. (t.noDps and ("  " .. DIM .. "(no " .. (GA.Throughput() == "HPS" and "healing" or "damage") .. ": optional)|r") or "")
+					.. (t.have and ("\n" .. GREEN .. (t.weak and "A lower quality one is in your bags" or "In your bags") .. "|r"
+						.. (t.at and "" or GREY .. ": put the piece on first|r")) or ""),
+				act = t.have and t.at and applyAct(t) or nil,
 			}
 		end
 	elseif r.todo then
@@ -1190,13 +1234,15 @@ local function lootVerdict(mode, p)
 	equipB:Enable()
 end
 
+GA.OnApplied = function() if win:IsShown() then win:Refresh() end end
+win:HookScript("OnHide", function() GA.Apply.Uncover() end)
 function win:Refresh()
 	local p = GA.Profile()
 	for m, t in pairs(tabs) do t.on = m == GA.ViewMode() t:Paint() end
 	if not p then
 		specText:SetText("")
 		verdict:SetText("No profile for your spec yet")
-		verdictSub:SetText("Beast Mastery Hunter, Frost Mage, Havoc Demon Hunter and Holy Priest have one.")
+		verdictSub:SetText("Beast Mastery Hunter, Frost Mage, Havoc Demon Hunter, Holy Priest and all three Warrior specs have one.")
 		equipB:Hide()
 		showRows({})
 		return

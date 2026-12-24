@@ -523,7 +523,7 @@ end
 
 local function tokenCopy(base, ilvl, like, link)
 	local d = ilvl - (base.ilvl or ilvl)
-	local up = GA.GrownCopy(base, 1.012 ^ d)
+	local up = GA.GrownCopy(base, d)
 	up.ilvl = ilvl
 	up.base = nil
 	up.gems, up.ench = {}, nil
@@ -543,7 +543,7 @@ local function atKeyLevel(it, key)
 	if not (it and rw and rw.dropIlvl) then return it end
 	local tr, a, b = rw.drop:match("^(%a+) (%d+)/(%d+)")
 	if it.ilvl == rw.dropIlvl and (not tr or it.trackName == tr) then return it end
-	local up = GA.GrownCopy(it, 1.012 ^ (rw.dropIlvl - (it.ilvl or rw.dropIlvl)))
+	local up = GA.GrownCopy(it, rw.dropIlvl - (it.ilvl or rw.dropIlvl))
 	up.ilvl = rw.dropIlvl
 	if tr then
 		up.trackName, up.track = tr, RANK[tr]

@@ -561,11 +561,21 @@ local function updateName(f)
 	end
 end
 
+-- Dimmed out of range. The game hides whether someone is in range, so it sets the
+-- brightness from the answer itself (SetAlphaFromBoolean); it's never read here.
+-- Party members in another zone: always dimmed, with the zone where their power was.
+local FAR_ALPHA = 0.45
 local function updateRange(f)
-	if not f.isGroup or unlocked then f:SetAlpha(1) return end
-	local inRange, checked = UnitInRange(f.unit)
-	inRange, checked = plain(inRange), plain(checked)
-	f:SetAlpha((checked and inRange == false) and 0.45 or 1)
+	local zone = f.zone and not unlocked and ns.OtherZone(f.unit) or nil
+	if f.zone then
+		f.zone:SetText(zone or "")
+		if f.ptext then f.ptext:SetAlpha(zone and 0 or 1) end
+	end
+	if not f.isGroup or unlocked or plain(UnitIsUnit(f.unit, "player")) then f:SetAlpha(1) return end
+	if zone then f:SetAlpha(FAR_ALPHA) return end
+	local inRange = UnitInRange(f.unit)
+	if f.SetAlphaFromBoolean and pcall(f.SetAlphaFromBoolean, f, inRange, 1, FAR_ALPHA) then return end
+	f:SetAlpha(plain(inRange) == false and FAR_ALPHA or 1)
 end
 
 -- Raid marker: the game's sheet of 8 icons, 4 across.
@@ -1485,6 +1495,14 @@ for i = 1, 4 do
 	f.name:SetWordWrap(false)
 	f.ptext = makeText(f.power, 9)
 	f.ptext:SetPoint("RIGHT", f.power, "RIGHT", -4, 0)
+	-- the zone they're in, when it isn't yours; stays bright while the frame is dimmed
+	f.zone = makeText(f.power, 10)
+	f.zone:SetPoint("LEFT", f.power, "LEFT", 7, 0)
+	f.zone:SetPoint("RIGHT", f.power, "RIGHT", -4, 0)
+	f.zone:SetJustifyH("RIGHT")
+	f.zone:SetWordWrap(false)
+	f.zone:SetTextColor(1, 0.82, 0.2)
+	if f.zone.SetIgnoreParentAlpha then f.zone:SetIgnoreParentAlpha(true) end
 	party[i] = f
 end
 
@@ -2361,6 +2379,10 @@ function UF.applySkin(style)
 					t:SetPoint("CENTER", f.hp, "TOPLEFT", r + 8 + (i - 1) * 13, 0)
 				end
 				if f.isParty then
+					-- (clear of the portrait and the bar's slanted end)
+					f.zone:ClearAllPoints()
+					f.zone:SetPoint("LEFT", f.power, "LEFT", math.floor(r + 4), 0)
+					f.zone:SetPoint("RIGHT", f.power, "RIGHT", -math.floor((spec.bar == "Slant" and LEAN * w or 2) + 4), 0)
 					placeName(f, spec, file, math.floor(r + 2), math.floor(w * 0.62))
 					-- the name tab would cover them: on the tab's right end instead
 					if f.nameTab then

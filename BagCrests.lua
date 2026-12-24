@@ -34,6 +34,7 @@ local TRACK = (ITEM_UPGRADE_TOOLTIP_FORMAT_STRING or "Upgrade Level: %s %d/%d")
 	:gsub("[%^%$%(%)%.%[%]%*%+%-%?]", "%%%0"):gsub("%%s", "(.-)"):gsub("%%d", "(%%d+)")
 
 -- tiers you can still upgrade gear on, from what you wear
+-- (tier -> upgrade steps left on what you wear)
 local usable, dirty = {}, true
 local function readGear()
 	wipe(usable)
@@ -48,7 +49,8 @@ local function readGear()
 				if type(text) == "string" and not isSecret(text) then
 					local t, cur, max = text:match(TRACK)
 					if t and TIER[t] then
-						if tonumber(cur) < tonumber(max) then usable[t] = true end
+						local left = tonumber(max) - tonumber(cur)
+						if left > 0 then usable[t] = (usable[t] or 0) + left end
 						break
 					end
 				end
@@ -71,6 +73,18 @@ function ns.CrestCount(tier)
 	local n = type(info) == "table" and info.quantity
 	if type(n) ~= "number" or isSecret(n) then return 0 end
 	return n
+end
+
+-- The currency ID of a tier's crests, and how many what you wear could still take
+-- (at the full price of a step; CrestConvert.lua warns with it).
+function ns.CrestID(tier)
+	ns.CrestCount(tier)
+	return crestID and crestID[tier]
+end
+local PER_STEP = 20
+function ns.CrestNeed(tier)
+	if dirty then readGear() end
+	return (usable[tier] or 0) * PER_STEP
 end
 
 function ns.CrestText()

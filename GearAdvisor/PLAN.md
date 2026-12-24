@@ -97,7 +97,7 @@ DR is now computed with the published level-90 numbers instead of trusting the g
 - **Tier:** Wowhead's numbers. The 2-piece is +1.5% single target / +4% AoE. The 4-piece adds +3% / +7%.
 - **Trinkets:** each one Wowhead ranks for BM (raid tier list) has a calibrated effect value. Whole trinkets of the same item level then land in its order: S ≈ 9% of DPS, A ≈ 7.5%, B ≈ 6.5%, C ≈ 5.5%, D ≈ 4.5%, counting the trinket's own stats.
   - The value scales with this copy's own effect number from its tooltip, so a Hero copy is worth less than a Myth one.
-  - Items whose first number isn't the effect size (Vashnik, the War Banner, Gebbo) scale by item level instead (+1.2% per level).
+  - Items whose first number isn't the effect size (Vashnik, the War Banner, Gebbo) scale by item level instead (by kind: main stat +0.94% a level, secondary +0.43%, rings and necks +0.63%, damage +1.45%).
   - AoE multipliers: Tendril ×1.3, Font ×1.25, Vashnik ×1.5, Swarmcaller ×3, Zul'jin ×0.8.
 - **Cantrip items** Wowhead calls out: Aqirbane Reliquary (neck), Caustic Repose Greatbow, Band of the Swarmcaller.
 - **Embellishments:** recognised from their text. Arcanoweave Lining is worth about 0.9%. Hunter's Ritual Stone and Darkmoon Sigil: Hunt are parsed as procs. The cap of 2 still applies.

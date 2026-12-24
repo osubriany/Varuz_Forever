@@ -121,7 +121,7 @@ end
 ---------------------------------------------------------------------------
 local FEATURES = {
 	-- Interface
-	{ key = "unitFrames", short = "flat health boxes", label = "Unit frames", desc = "Flat player, target, party and raid frames with buffs and debuffs, power on party frames, raid markers and role icons. In combat your portrait flashes red and the combat swords show. Shift-drag a frame to move it", reload = true },
+	{ key = "unitFrames", short = "flat health boxes", label = "Unit frames", desc = "Flat player, target, party and raid frames with buffs and debuffs, power on party frames, raid markers and role icons. Group members out of range are dimmed, and a party member in another zone shows which one. In combat your portrait flashes red and the combat swords show. Shift-drag a frame to move it", reload = true },
 	{ key = "targetTarget", short = "small frame by target", label = "Target of target", desc = "A small frame beside the target frame showing who your target is targeting (with the Varuz unit frames on). Shift-drag it to move it" },
 	{ key = "unitAuras", short = "icons on your frames", label = "Unit frame buffs / debuffs", desc = "Buff and debuff icons with time left on the Varuz unit frames: the target's debuffs (yours first) and buffs, your debuffs and buffs, and your pet's" },
 	{ key = "plates", short = "flat enemy nameplates", label = "Nameplates", desc = "Flat enemy nameplates in the unit frames' style, your target's health percent rolling down as it drops, coloured by what the mob is: bosses blue, high priority (mini-bosses, a level above you) purple, elite casters magenta, other elites cyan, non-elites gray, and mobs you need for a quest orange. Out in the world your threat colours them during a fight; in dungeons the type colour stays. Full name above, level badge, raid marker, your debuffs with time left, and an aggro warning (AGGRO / LOOSE). Cast bars: channels blue, casts yellow, important casts orange-red with a white glow, uninterruptible dark gray, and a green border while your interrupt is ready, with who it is aimed at (YOU in red). Friendly nameplates keep the game's look. Off while Plater is loaded", conflict = "Plater", reload = true },
@@ -150,6 +150,7 @@ local FEATURES = {
 	{ key = "fightReport", short = "grades after each boss", label = "Fight report", desc = "After each dungeon or raid boss (and at the end of a Mythic+ key) a report grades you and every group member: damage for your item level, avoidable damage taken, time alive, interrupts and dispels. It says where the team lost the most (worst mechanics and who got hit, deaths and what killed them, kick share) and who struggled with what. Every report is kept per boss and key, so Trends shows how you, the team and the people you play with are improving. Reads the game's damage meter after the fight. /varuz report, /varuz trends" },
 	{ key = "healerFrames", short = "click to heal", label = "Healer frames", desc = "Click-to-heal party and raid frames, only while your spec is a healer: left heal, right group heal, middle heal over time or shield, Shift-left emergency heal, Shift-right external, Ctrl-left dispel. Shows dispellable debuffs, your heals over time, incoming heals and range. /varuz heal sets the clicks, size and spot; /varuz heal test 5, 20 or 40 previews them. While they're up, the Varuz party and raid frames step aside" },
 	{ key = "pullTimer", short = "/pull and /break", label = "Pull and break timers", desc = "/pull 10 starts a pull timer the whole group sees: people with DBM, with BigWigs or with neither. /break 5 calls a 5 minute break that DBM and BigWigs users see too. 0 cancels either. A bar shows the time left, whoever started it; Shift-drag moves it. Off while DBM or BigWigs is loaded, which show the same timers. Takes a reload to turn on", conflict = { "DBM-Core", "BigWigs" } },
+	{ key = "groupFinder", short = "best groups, ranked for you", label = "Group finder: best groups", desc = "Beside the game's group finder, the groups you searched for are ranked for you. Gear puts the dungeons with your best loot first (from GearAdvisor), Score the ones that would raise your Mythic+ score most, both at key levels that are realistic for your item level and past keys. Click dungeons to look for only those, filter with one click, and double-click a group to sign up. While your own group is listed, it ranks the applicants" },
 	{ key = "rezList", short = "click a name to rez", label = "Resurrect list", desc = "In a group, for classes that can resurrect: whoever is dead shows in a small list. Click a name to resurrect them: your battle rez in a fight, your normal one otherwise. The number is the group's battle rezzes left. Drag it outside fights to move it", conflict = "AutoQuest" },
 	{ key = "brezReminder", short = "battle rez when someone dies", label = "Battle rez when someone is dead", desc = "While you or a group member is dead (not released) and a Druid, Death Knight, Warlock or Paladin in the group is alive, a battle rez icon shows beside your character with who died. In raids, Mythic+ and boss fights it shows the shared charges, or the time until the next one. Elsewhere it shows your own battle rez cooldown, or who can rez. Test: /varuz remind test" },
 	-- Bags & loot
@@ -164,6 +165,7 @@ local FEATURES = {
 	{ key = "fastLoot", short = "take it all at once", label = "Fast loot", desc = "When a loot window opens, everything in it is taken at once. The window stays only when your bags are full or an item needs you to confirm. Hold Shift while looting to get the normal window" },
 	{ key = "auctionSell", short = "what to sell, one click", label = "Auction sell list", desc = "On the Auction House's Sell tab, a panel to the right lists everything in your bags you can auction, most valuable first. Click one to put it in the sell frame at its full quantity (Shift-click: one). Prices the auction house showed you are remembered, with their age, and the list says when a vendor pays more. After you post, the next item goes in by itself. Right-click to hide an item from the list" },
 	{ key = "autoRepair", short = "repair at vendors", label = "Auto repair", desc = "When you open a vendor that repairs, your damaged gear is repaired. Guild funds first, under this, pays from the guild bank" },
+	{ key = "crestConvert", short = "trade crests up, two clicks", label = "Crest conversion", desc = "At the crest exchange vendor, a panel beside the vendor window trades your crests up a tier (30 Hero for 10 Myth), one tier at a time or all of them. The first click shows what it will do, the second does it. It tells you when gear you wear could still use the crests. Drag it where you like" },
 	{ key = "guildRepair", short = "guild bank pays", label = "Guild funds first", desc = "Under Auto repair. Repairs with guild bank funds when your guild lets you and today's allowance covers the bill; otherwise your own gold pays" },
 	-- Travel
 	{ key = "mapNotes", short = "alt-click to mark", label = "Map markers", desc = "Your own named markers on the world map, kept between sessions. Alt-click the map to drop one and name it, alt-click a marker to remove it, right-click to rename it" },
@@ -675,13 +677,13 @@ local CATEGORIES = {
 	{ "Bags & loot", {
 		{ "bagWindow", children = { "bagOrder" }, choosers = { "bagStacks", "bankStacks" } },
 		"sellJunk", "auctionSell", "lootFeed", "fastLoot", "lootSummary", "upgradeToast", "lootUpgradeAlert", "lootRollGain",
-		{ "autoRepair", children = { "guildRepair" } },
+		{ "autoRepair", children = { "guildRepair" } }, "crestConvert",
 	} },
 	{ "Groups", {
 		"markerWheel",
 		{ "raidCallouts", children = {}, button = { label = "Browse", click = function() if ns.RaidCallouts then ns.RaidCallouts.Toggle() end end } },
 		"guildRoster",
-		"defensiveReminder", "feignReminder", "potionReminder", "brezReminder", "rezList", "pullTimer", "fightReport",
+		"defensiveReminder", "feignReminder", "potionReminder", "brezReminder", "groupFinder", "rezList", "pullTimer", "fightReport",
 		{ "healerFrames", children = {}, button = { label = "Set up", click = function() if ns.HealerFrames and ns.HealerFrames.Toggle then ns.HealerFrames.Toggle() end end } },
 	} },
 	{ "Travel", {
@@ -1195,6 +1197,7 @@ ns.VaruzCommands = {
 	{ cmd = "/varuz waypoint", about = "Waypoint marker size and label distance: /varuz waypoint scale 1.2, /varuz waypoint near 60. /way x y [name] sets a map pin." },
 	{ cmd = "/varuz perf", about = "Which part of Varuz Forever was slowest since login (for stutter reports). /varuz perf reset clears it; /varuz perf deep times every part (for a stutter Varuz can't name)." },
 	{ cmd = "/varuz errors", about = "Show the last Lua errors from any addon, even with error pop-ups turned off." },
+	{ cmd = "/varuz groups", about = "Open the group finder with the Best groups panel. /varuz groups reset puts the panel back beside the finder." },
 	{ cmd = "/varuz loot", about = "Loot summary: what the last boss or chest dropped, who got it, every roll, and who it's an upgrade for. /varuz loot demo shows made-up drops." },
 	{ cmd = "/lp", about = "Level planner: show or hide the best next quests by XP per minute, and the arrow. /lp arrow, compare, data, unskip, reset, help (same as /varuz level)." },
 	{ cmd = "/varuz heal", about = "Healer frames: set each click per spec, size, spot and raid order. /varuz heal test 5 | 20 | 40 previews them; /varuz heal unlock to drag, lock when done." },
@@ -1211,7 +1214,7 @@ ns.VaruzCommands = {
 	{ cmd = "/varuz bossdebug", about = "Target a mob: what the game tells addons about it." },
 	{ cmd = "/varuz markdebug", about = "What the game says about your target's raid marker." },
 	{ cmd = "/varuz wheeldebug", about = "Whether the marker wheel's macro lines ran." },
-	{ cmd = "/varuz gear [aoe | st | equip [st|aoe] | auto on|off | loadout st|aoe|clear | reset | weight <stat> <n>]", about = "GearAdvisor: your best single-target and AoE sets from what you carry, and what to keep (Beast Mastery Hunter, Frost Mage, Havoc Demon Hunter and Holy Priest)." },
+	{ cmd = "/varuz gear [aoe | st | equip [st|aoe] | auto on|off | loadout st|aoe|clear | reset | weight <stat> <n>]", about = "GearAdvisor: your best single-target and AoE sets from what you carry, what to keep, and Apply buttons for the gems and enchants in your bags (Beast Mastery Hunter, Frost Mage, Havoc Demon Hunter, Holy Priest and all three Warrior specs)." },
 	{ cmd = "/varuz flighttimer [reset]", about = "What the flight timer knows; reset puts its panel back in the middle." },
 	{ cmd = "/varuz questheight <pixels>", about = "The tallest the quest list gets before it scrolls. 0 goes to the bottom of the screen." },
 	{ cmd = "/varuz resetquests", about = "Put the quest list back in its default spot." },
@@ -1303,6 +1306,8 @@ SlashCmdList.VARUZFOREVER = function(msg)
 		if ns.Waypoint then ns.Waypoint.Command(msg:match("^waypoint%s*(.*)$")) end
 	elseif msg == "level" or msg:match("^level ") then
 		if ns.LV and ns.LV.Command then ns.LV.Command(msg:match("^level%s+(%S+)") or "") end
+	elseif msg == "groups" or msg == "groups reset" then
+		if ns.GroupFinder and ns.GroupFinder.Command then ns.GroupFinder.Command(msg == "groups reset") end
 	elseif msg:match("^flighttimer") then
 		if ns.FlightTimerCommand then ns.FlightTimerCommand(msg:match("^flighttimer%s+(%S+)")) end
 	elseif msg:match("^questheight") then

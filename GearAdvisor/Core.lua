@@ -114,7 +114,8 @@ local SLOT_NAME = {
 -- a weapon in slot 16 that leaves no room for an off-hand
 local TWO_HAND = { INVTYPE_2HWEAPON = true, INVTYPE_RANGED = true, INVTYPE_RANGEDRIGHT = true }
 -- (a wand shares the guns' slot name, but sits in one hand)
-local function twoHand(it) return TWO_HAND[it.equipLoc] and not it.wand or false end
+-- (nor does a two-hander fill both hands with Titan's Grip: p.titanGrip)
+local function twoHand(it) return TWO_HAND[it.equipLoc] and not it.wand and not it.grip or false end
 GA.SLOT_NAME = SLOT_NAME
 local LOC_SLOTS = {
 	INVTYPE_HEAD = { 1 }, INVTYPE_NECK = { 2 }, INVTYPE_SHOULDER = { 3 }, INVTYPE_CLOAK = { 15 },
@@ -313,8 +314,13 @@ local function statsIn(text)
 		local n = tonumber(rest:match("(%d+) " .. sw[1]) or rest:match(sw[1] .. " by (%d+)"))
 		if n then if sw[2] == "agility" then agi = agi + n else r[sw[2]] = (r[sw[2]] or 0) + n end end
 	end
+	-- "+41 Agility/Strength & +115 Stamina" (leg armor kits): either of the two is yours
+	for n, one, two in rest:gmatch("(%d+) (%a+)/(%a+)") do
+		local mine = primaryOf(GA.Profile())
+		if two == mine then agi = agi + tonumber(n) end -- (the first word is read above)
+	end
 	local prim = tonumber(rest:match("(%d+) primary stat") or rest:match("primary stat by (%d+)") or rest:match("agility or strength by (%d+)"))
-	if prim then agi = agi + prim end
+	if prim and agi == 0 then agi = prim end
 	return r, agi, ce
 end
 
@@ -372,6 +378,24 @@ local function tipStats(tip)
 	return stats
 end
 
+-- How much each thing grows per item level, measured on real items from 295 to 341
+-- (24 Dec 2026). One rate for everything made a copy still to be upgraded look better
+-- than the same item already there.
+local RATE = { main = 1.0094, second = 1.0043, jewelry = 1.0063, damage = 1.0145, mixed = 1.012 }
+-- an effect grows by what it gives: a main stat, a secondary stat or damage
+local function effectRate(lines, p)
+	local prim, damage = primaryOf(p), false
+	for _, text in ipairs(lines) do
+		local lower = text:lower():gsub(",", "")
+		if lower:find("%d+ " .. prim) or lower:find(prim .. " by %d+") or lower:find("agility by %d+") or lower:find("%d+ strength or agility") or lower:find("primary stat by %d+") then return RATE.main end
+		for _, s in ipairs({ "critical strike", "haste", "mastery", "versatility", "secondary stat" }) do
+			if lower:find(s .. "s? by %d+") or lower:find("%d+ " .. s) then return RATE.second end
+		end
+		if lower:find("%d[%d%s%*%.%)]* %a* ?damage") then damage = true end
+	end
+	return damage and RATE.damage or RATE.mixed
+end
+
 local function readItem(link, tip)
 	if type(link) ~= "string" or isSecret(link) then return nil end
 	local tipName, tipIlvl, tipLoc
@@ -420,13 +444,15 @@ local function readItem(link, tip)
 		if equipLoc and equipLoc ~= "" then items[key] = false end
 		return nil
 	end
-	if p.dualWield and equipLoc == "INVTYPE_WEAPON" then slots = EITHER_HAND end
+	local grip = p.titanGrip and equipLoc == "INVTYPE_2HWEAPON" or nil
+	if grip or (p.dualWield and equipLoc == "INVTYPE_WEAPON") then slots = EITHER_HAND end
 	if not tip then ilvl = plain(safe(C_Item.GetDetailedItemLevelInfo or GetDetailedItemLevelInfo, link)) or ilvl end
 	local itemID = (not tip) and tonumber(link:match("item:(%d+)")) or nil
 	it = { link = link, id = itemID, name = name, ilvl = ilvl or 0, slots = slots, equipLoc = equipLoc, setID = plain(setID),
 		agi = 0, wdps = 0, sockets = 0, r = { crit = 0, haste = 0, mastery = 0, vers = 0 },
 		procs = {}, flat = 0, flatAoe = 0, notes = {}, setProcs = {} }
 	-- (a tooltip doesn't give the kind; for a class with wands it can only be one)
+	it.grip = grip
 	it.wand = equipLoc == "INVTYPE_RANGEDRIGHT" and (subclassID == 19 or (not subclassID and p.weaponSub and p.weaponSub[19])) or nil
 	-- usable by this spec?
 	local usable = true
@@ -487,6 +513,7 @@ local function readItem(link, tip)
 			if need then setLines[#setLines + 1] = { tonumber(need), rest } end
 		end
 	end
+	it.fxRate = effectRate(effectLines, p)
 	if known then
 		-- calibrated value, scaled by this copy's own effect number (or item level)
 		local scale
@@ -496,7 +523,7 @@ local function readItem(link, tip)
 			if not harmless(text:lower(), p) and not n then n = firstNumber(text) end
 		end
 		if known.ref and n then scale = n / known.ref
-		else scale = 1.012 ^ ((it.ilvl or known.refIlvl) - known.refIlvl) end
+		else scale = it.fxRate ^ ((it.ilvl or known.refIlvl) - known.refIlvl) end
 		it.flat = known.share * p.baseDps * scale
 		it.flatAoe = known.aoeShare and known.aoeShare * p.baseDps * scale or it.flat * (known.aoe or 1)
 		it.known = known.note
@@ -650,6 +677,7 @@ local S_R, S_SETS, S_UNI, S_ALL, S_CNT, S_SPEND, S_NO_OH = {}, {}, {}, {}, {}, {
 -- what you wear once upgraded is suggested, with its cost. One set can't
 -- spend more crests of a tier than you have.
 ---------------------------------------------------------------------------
+local function copyR(r) return { crit = r.crit, haste = r.haste, mastery = r.mastery, vers = r.vers } end
 local crestBudget = {} -- tier -> crests held, read when a solve starts
 -- item levels above rank 1 on a 6-rank track (Midnight Season 2, Hero:
 -- 305/308/311/315/318/321; Myth 318 to 334)
@@ -659,18 +687,22 @@ local function upgradeIlvls(it, steps, p)
 	if it.upMax == #UP_OFF and a and b then return b - a end
 	return steps * (p.upgradeStep or 3)
 end
--- a copy of a read item with its stats and effects grown by `grow`
-local function grownCopy(it, grow)
+-- a copy of a read item as it would be `d` item levels higher
+local function grownCopy(it, d)
+	local main, fx = RATE.main ^ d, (it.fxRate or RATE.mixed) ^ d
+	local jewel = it.slots and (it.slots[1] == 2 or it.slots[1] == 11)
+	local second = (jewel and RATE.jewelry or RATE.second) ^ d
 	local up = {}
 	for k, v in pairs(it) do up[k] = v end
-	up.agi, up.wdps = it.agi * grow, it.wdps * grow
+	up.agi, up.wdps = it.agi * main, it.wdps * main
 	up.r = {}
-	for s, v in pairs(it.r) do up.r[s] = v * grow end
-	up.flat, up.flatAoe = it.flat * grow, it.flatAoe * grow
+	for s, v in pairs(it.r) do up.r[s] = v * second end
+	up.flat, up.flatAoe = it.flat * fx, it.flatAoe * fx
 	up.procs = {}
 	for i, e in ipairs(it.procs) do
 		local e2 = {}
 		for k, v in pairs(e) do e2[k] = v end
+		local grow = e.stat == "agility" and main or RATE.second ^ d
 		if e2.amount then e2.amount = e2.amount * grow end
 		if e2.others then e2.others = e2.others * grow end
 		up.procs[i] = e2
@@ -678,10 +710,10 @@ local function grownCopy(it, grow)
 	return up
 end
 GA.GrownCopy = grownCopy
--- `it` upgraded `steps` ranks: stats and effects grow ~1.2% per item level
+-- `it` upgraded `steps` ranks
 local function upgradedCopy(it, steps, p)
 	local d = upgradeIlvls(it, steps, p)
-	local up = grownCopy(it, 1.012 ^ d)
+	local up = grownCopy(it, d)
 	up.base = it
 	up.ilvl = (it.ilvl or 0) + d
 	up.upCur = it.upCur + steps
@@ -699,6 +731,24 @@ local function upgradeVariants(out, c, p)
 		out[#out + 1] = { it = upgradedCopy(it, s, p), bag = c.bag, slot = c.slot, worn = c.worn, key = c.key }
 	end
 end
+-- You hold the very same item at the level a copy would be upgraded to: its real stats
+-- say what the copy becomes, so the two are level (never "swap it for itself, then pay").
+-- (crafted copies of one item can differ in their stats: only near-equal ones count)
+local function useRealStats(upgraded, pool, wornSet)
+	local real = {}
+	local function add(it) if it.id and it.ilvl then real[it.id .. ":" .. it.ilvl] = it end end
+	for _, c in ipairs(pool) do add(c.it) end
+	for _, it in pairs(wornSet) do add(it) end
+	for _, c in ipairs(upgraded) do
+		local up = c.it
+		local it = up.id and real[up.id .. ":" .. (up.ilvl or 0)]
+		local same = it and math.abs(it.agi - up.agi) <= 4
+		for _, s in ipairs(SECONDARY) do same = same and math.abs(it.r[s] - up.r[s]) <= 4 end
+		if same then
+			up.agi, up.wdps, up.r, up.flat, up.flatAoe, up.procs = it.agi, it.wdps, copyR(it.r), it.flat, it.flatAoe, it.procs
+		end
+	end
+end
 local function readCrestBudget()
 	wipe(crestBudget)
 	if db().crests == false or not ns.CrestCount then return end
@@ -713,7 +763,6 @@ local function crestSig()
 	for _, tier in ipairs({ "Adventurer", "Veteran", "Champion", "Hero", "Myth" }) do t[#t + 1] = ns.CrestCount(tier) end
 	return table.concat(t, ":")
 end
-local function copyR(r) return { crit = r.crit, haste = r.haste, mastery = r.mastery, vers = r.vers } end
 -- The background solve yields when its slice of a frame is used up.
 local solver, sliceStart, calls = nil, 0, 0
 local SLICE_MS = 6
@@ -1066,6 +1115,7 @@ local function solveAll()
 	local p = GA.Profile()
 	for _, c in ipairs(pool) do upgradeVariants(upgraded, c, p) end
 	for slot, it in pairs(wornSet) do upgradeVariants(upgraded, { it = it, worn = slot, key = "w" .. slot }, p) end
+	useRealStats(upgraded, pool, wornSet)
 	for _, mode in ipairs(MODES) do
 		res[mode] = solve(mode, wornSet, pool, upgraded, locked)
 		res[mode].locked = locked
@@ -1272,7 +1322,7 @@ function GA.MaxedCopy(it)
 	local p = GA.Profile()
 	if not (p and it and it.upCur and it.upMax and it.upCur < it.upMax) then return it end
 	local d = upgradeIlvls(it, it.upMax - it.upCur, p)
-	local up = grownCopy(it, 1.012 ^ d)
+	local up = grownCopy(it, d)
 	up.base = it.base or it
 	up.ilvl = (it.ilvl or 0) + d
 	up.upCur = it.upMax
@@ -1427,18 +1477,16 @@ function GA.SlotOptions(group, mode)
 end
 
 -- Upgrades: what one more upgrade step on each piece of `mode`'s best set is
--- worth. Each step is ~profile.upgradeStep item levels; stats and calibrated
--- effects grow about 1.2% per item level (an estimate, not the game's table).
+-- worth. Each step is ~profile.upgradeStep item levels.
 function GA.UpgradeOptions(mode)
 	local p, r = GA.Profile(), GA.Result(mode)
 	if not (p and r) then return {} end
 	local step = p.upgradeStep or 3
-	local grow = 1.012 ^ step
 	local out = {}
 	for slot, c in pairs(r.best) do
 		local it = c.it
 		if it.upCur and it.upMax and it.upCur < it.upMax then
-			local up = grownCopy(it, grow)
+			local up = grownCopy(it, step)
 			up.up = nil -- one step on top of what's planned: not charged against crests
 			local set = {}
 			for s, cc in pairs(r.best) do set[s] = cc.it end
@@ -1492,7 +1540,7 @@ local ENCHANT_GROUP = { [5] = 5, [7] = 7, [11] = 11, [12] = 11, [16] = 16, [1] =
 -- (a weapon in the off hand takes a weapon enchant; a held item takes none)
 local function enchantGroup(slot, it)
 	if slot == 17 then
-		return (it.equipLoc == "INVTYPE_WEAPON" or it.equipLoc == "INVTYPE_WEAPONOFFHAND") and 16 or nil
+		return (it.equipLoc == "INVTYPE_WEAPON" or it.equipLoc == "INVTYPE_WEAPONOFFHAND" or it.grip) and 16 or nil
 	end
 	return ENCHANT_GROUP[slot]
 end
@@ -1690,12 +1738,19 @@ function finish(mode, r, wornSet)
 	local free = {}
 	for _, sk in ipairs(sockets) do if not sk.keep and not sk.gem then free[#free + 1] = sk end end
 	for _, sk in ipairs(sockets) do if not sk.keep and sk.gem then free[#free + 1] = sk end end
-	for i, o in ipairs(toPlace) do
-		local sk = free[i]
+	-- (only one diamond can be worn: a new one goes where the old one is)
+	local isDiamond = {}
+	for _, o in ipairs(p.gems) do if o.diamond then isDiamond[o.id] = true end end
+	table.sort(toPlace, function(a, b) return (a.diamond and 0 or 1) < (b.diamond and 0 or 1) end)
+	for _, o in ipairs(toPlace) do
+		local at = 1
+		for i, sk in ipairs(free) do if o.diamond and sk.gem and isDiamond[sk.gem.id] then at = i end end
+		local sk = table.remove(free, at)
 		if not sk then break end
 		local old = sk.gem
-		todo[#todo + 1] = { slot = sk.slot, it = sk.it, kind = "gem", from = old and (old.name or "a gem"), to = o.name,
-			text = old and ("re-gem %s to %s"):format(old.name or "a gem", o.name) or ("add %s (empty socket)"):format(o.name) }
+		todo[#todo + 1] = { slot = sk.slot, it = sk.it, kind = "gem", from = old and (old.name or "a gem"), to = o.name, opt = o, fromID = old and old.id,
+			text = old and old.name == o.name and ("re-gem %s to the higher quality one"):format(o.name)
+				or old and ("re-gem %s to %s"):format(old.name or "a gem", o.name) or ("add %s (empty socket)"):format(o.name) }
 	end
 	for it, want in pairs(byItem) do
 		-- enchant
@@ -1705,10 +1760,10 @@ function finish(mode, r, wornSet)
 			local same = e and ((o.match and e.text and e.text:find(o.match, 1, true)) or sameStats(e, o))
 			if not same then
 				if not o.noDps then
-					todo[#todo + 1] = { slot = want.slot, it = it, kind = "ench", to = o.name,
+					todo[#todo + 1] = { slot = want.slot, it = it, kind = "ench", to = o.name, opt = o, from = e and e.text,
 						text = e and ("re-enchant to %s (now: %s)"):format(o.name, e.text or "?") or ("enchant: %s"):format(o.name) }
 				elseif not e then
-					todo[#todo + 1] = { slot = want.slot, it = it, kind = "ench", to = o.name, noDps = true,
+					todo[#todo + 1] = { slot = want.slot, it = it, kind = "ench", to = o.name, opt = o, noDps = true,
 						text = ("not enchanted: %s (no %s)"):format(o.name, p.healer and "healing" or "damage") }
 				end
 			end

@@ -741,6 +741,11 @@ local function setMarks(b, info)
 		m.tag:SetText("Open")
 		m.tag:SetTextColor(0.4, 1, 0.4)
 		m.tag:Show()
+	elseif ns.GemGoesOn and ns.GemGoesOn(info.itemID) then
+		-- a gem or enchant GearAdvisor wants on what you wear: where it goes ("Neck")
+		m.tag:SetText(ns.GemGoesOn(info.itemID))
+		m.tag:SetTextColor(0.8, 0.6, 1)
+		m.tag:Show()
 	else
 		m.tag:Hide()
 	end

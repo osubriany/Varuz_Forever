@@ -98,3 +98,46 @@ do
 		return (pcall(fs.SetFormattedText, fs, fmt, pct))
 	end
 end
+
+---------------------------------------------------------------------------
+-- Where a party member is, when it isn't where you are.
+--   ns.OtherZone("party1") -- the zone's name, or nil (same zone, offline, can't tell)
+---------------------------------------------------------------------------
+do
+	local safe, isSecret = ns.safe, ns.isSecret
+	local function plain(v) if v == nil or isSecret(v) then return nil end return v end
+	-- the zone a unit's map belongs to: a cave or a building counts as its zone
+	local function zoneMap(unit)
+		local id = plain(safe(C_Map and C_Map.GetBestMapForUnit, unit))
+		for _ = 1, 6 do
+			local info = id and safe(C_Map.GetMapInfo, id)
+			if not info then return nil end
+			if (info.mapType or 0) <= 4 or (info.parentMapID or 0) == 0 then return id, info.name, info.mapType end
+			id = info.parentMapID
+		end
+	end
+	-- the zone the group list gives (instances by their own name, every floor alike)
+	local function listedZone(unit)
+		local want = GetUnitName and plain(safe(GetUnitName, unit, true))
+		if not want then return nil end
+		for i = 1, 5 do
+			local name, _, _, _, _, _, zone = safe(GetRaidRosterInfo, i)
+			name, zone = plain(name), plain(zone)
+			if name == want then return zone ~= "" and zone or nil end
+		end
+	end
+	function ns.OtherZone(unit)
+		if IsInRaid() or not UnitExists(unit) or plain(UnitIsConnected(unit)) == false then return nil end
+		local myMap, _, myType = zoneMap("player")
+		local map, mapName, mapType = zoneMap(unit)
+		if map and map == myMap then return nil end -- (the group list can lag behind a loading screen)
+		local mine, zone = plain(safe(GetRealZoneText)), listedZone(unit)
+		if zone then
+			if zone == mine then return nil end
+			return zone
+		end
+		-- not listed: go by the maps, but not inside an instance, where each floor is its own
+		if map and myMap and myType == 3 and mapType and mapType >= 3 then return mapName end
+		return nil
+	end
+end

@@ -368,6 +368,17 @@ local function decorate(b, kind)
 	b.status:SetPoint("CENTER", 0, kind == "party" and -2 or -4)
 	b.status:SetTextColor(0.75, 0.75, 0.78)
 
+	-- party: the zone they're in, when it isn't yours; stays bright while dimmed
+	if kind == "party" then
+		b.zone = over:CreateFontString(nil, "OVERLAY")
+		b.zone:SetFont(FONT, cfg.name - 1, "OUTLINE")
+		b.zone:SetPoint("LEFT", 3, -2)
+		b.zone:SetPoint("RIGHT", -3, -2)
+		b.zone:SetWordWrap(false)
+		b.zone:SetTextColor(1, 0.82, 0.2)
+		if b.zone.SetIgnoreParentAlpha then b.zone:SetIgnoreParentAlpha(true) end
+	end
+
 	-- a coloured frame around someone with a debuff you can dispel
 	b.dispelGlow = {}
 	for i, pts in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
@@ -464,7 +475,12 @@ end
 local function updateRange(b)
 	local unit = b.unit
 	if not unit then return end
-	if plain(UnitIsUnit(unit, "player")) then b.body:SetAlpha(1) return end
+	local me = plain(UnitIsUnit(unit, "player"))
+	local zone = b.zone and not me and ns.OtherZone(unit) or nil
+	-- ("Dead" goes in the same place, and matters more)
+	if b.zone then b.zone:SetText(zone and not plain(UnitIsDeadOrGhost(unit)) and zone or "") end
+	if me then b.body:SetAlpha(1) return end
+	if zone then b.body:SetAlpha(RANGE_ALPHA) return end
 	local inRange = UnitInRange(unit)
 	if b.body.SetAlphaFromBoolean then
 		if not pcall(b.body.SetAlphaFromBoolean, b.body, inRange, 1, RANGE_ALPHA) then b.body:SetAlpha(1) end

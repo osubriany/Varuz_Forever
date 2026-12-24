@@ -65,15 +65,19 @@ Waypoint.lua
 # GearAdvisor (retail; Beast Mastery Hunter first)
 GearAdvisor\Profiles.lua
 GearAdvisor\Core.lua
+GearAdvisor\Apply.lua
 GearAdvisor\LootData.lua
 GearAdvisor\Loot.lua
 GearAdvisor\Window.lua
 GearAdvisor\Hooks.lua
 GearAdvisor\LootAlert.lua
 GearAdvisor\UpgradeToast.lua
+GroupFinder\Core.lua
+GroupFinder\Window.lua
 LootSummary.lua
 BagLearn.lua
 BagCrests.lua
+CrestConvert.lua
 BagWindow.lua
 AuctionSell.lua
 

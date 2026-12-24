@@ -1208,18 +1208,20 @@ demoEv:SetScript("OnEvent", function(_, _, ...)
 	if hitId then markDemo(type(hitId) == "number" and hitId or nil) end
 end)
 
--- You're the tank: the group's tank role, or a warrior in Defensive Stance.
+-- You're the tank: your spec says so. The group's role only counts before you have a
+-- spec (it can be left over from another one). Never the stance: stance 2 was Defensive
+-- Stance in Classic, but it's Berserker Stance for Fury here.
 local function tanking()
-	local role = UnitGroupRolesAssigned and plain(UnitGroupRolesAssigned("player"))
-	if role == "TANK" then return true end
-	if IS_WARRIOR then return plain(GetShapeshiftForm and GetShapeshiftForm()) == 2 end
-	return false
+	local spec = GetSpecialization and plain(GetSpecialization())
+	local role = spec and GetSpecializationRole and plain(GetSpecializationRole(spec))
+	if not role then role = UnitGroupRolesAssigned and plain(UnitGroupRolesAssigned("player")) end
+	return role == "TANK"
 end
 
 -- Threat: who the mob is after, from your side.
 --   Not tanking: "AGGRO" when it's attacking you (orange "AGGRO?" when it's
 --   about to). In a group, or solo with a pet out (your pet should hold it).
---   Tanking (tank role, or a warrior in Defensive Stance), in a group: "LOOSE"
+--   Tanking (a tank spec), in a group: "LOOSE"
 --   when a mob fighting your group isn't attacking you.
 -- Shown as a pulsing glow around the bar and the word inside it, plus the
 -- outline color.
