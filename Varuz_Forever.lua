@@ -1224,7 +1224,7 @@ ns.VaruzCommands = {
 	{ cmd = "/varuz bossdebug", about = "Target a mob: what the game tells addons about it." },
 	{ cmd = "/varuz markdebug", about = "What the game says about your target's raid marker." },
 	{ cmd = "/varuz wheeldebug", about = "Whether the marker wheel's macro lines ran." },
-	{ cmd = "/varuz gear [aoe | st | equip [st|aoe] | auto on|off | loadout st|aoe|clear | reset | weight <stat> <n>]", about = "GearAdvisor: your best single-target and AoE sets from what you carry, what to keep, and Apply buttons for the gems and enchants in your bags (Beast Mastery Hunter, Frost Mage, Havoc Demon Hunter, Holy Priest, all three Warrior specs, and Retribution and Protection Paladin)." },
+	{ cmd = "/varuz gear [aoe | st | equip [st|aoe] | auto on|off | loadout st|aoe|clear | reset | weight <stat> <n>]", about = "GearAdvisor: your best single-target and AoE sets from what you carry, what to keep, and Apply buttons for the gems and enchants in your bags (Beast Mastery Hunter, Frost Mage, Havoc Demon Hunter, Holy Priest, all three Warrior specs, Retribution and Protection Paladin, and all three Death Knight specs)." },
 	{ cmd = "/varuz flighttimer [reset]", about = "What the flight timer knows; reset puts its panel back in the middle." },
 	{ cmd = "/varuz questheight <pixels>", about = "The tallest the quest list gets before it scrolls. 0 goes to the bottom of the screen." },
 	{ cmd = "/varuz resetquests", about = "Put the quest list back in its default spot." },

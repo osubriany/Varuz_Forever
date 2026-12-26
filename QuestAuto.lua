@@ -5,6 +5,7 @@
 --   * A choice of rewards: the biggest upgrade is taken. No upgrade among them,
 --     or one that can't be judged yet: you pick.
 --   * An NPC that offers to skip quests is left to you, both pick-up and hand-in.
+--   * So are the NPCs in BY_HAND, whose dialogs are a choice you make.
 -- (Was VAchieve\AutoQuest.lua.)
 local ADDON, ns = ...
 local CreateFrame, C_Timer = ns.PerfScope("QuestAuto") -- timed under /varuz perf deep
@@ -84,6 +85,20 @@ local function readSkip()
 		skipNpc, skipAt = who, GetTime()
 	elseif skipping() then skipNpc, skipAt = nil, nil end
 	return found
+end
+
+---------------------------------------------------------------------------
+-- NPCs left to you: nothing taken, handed in or said for you
+---------------------------------------------------------------------------
+local BY_HAND = {
+	["Orin Straylight"] = true, -- Nebulous Voidcores: which option is yours to pick
+}
+local function byHand()
+	for _, unit in ipairs({ "npc", "questnpc" }) do
+		local name = plain((safe(UnitName, unit)))
+		if name and BY_HAND[name] then return true end
+	end
+	return false
 end
 
 ---------------------------------------------------------------------------
@@ -214,7 +229,7 @@ local function finish(q, tryNo)
 end
 
 local function look(event)
-	if IsShiftKeyDown() then return end
+	if IsShiftKeyDown() or byHand() then return end
 	if event == "GOSSIP_SHOW" then
 		if readSkip() then return end
 	elseif skipping() then return end

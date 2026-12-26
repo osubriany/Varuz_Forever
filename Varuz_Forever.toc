@@ -86,6 +86,7 @@ GearAdvisor\Core.lua
 GearAdvisor\Apply.lua
 GearAdvisor\LootData.lua
 GearAdvisor\Loot.lua
+GearAdvisor\Craft.lua
 GearAdvisor\Window.lua
 GearAdvisor\Hooks.lua
 GearAdvisor\LootAlert.lua

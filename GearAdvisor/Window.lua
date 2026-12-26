@@ -189,7 +189,7 @@ GA.EquipBest = equipBest
 -- The window
 --
 --   [ Single target +1.2% ] [ AoE / M+ (wearing it) ]     set tabs
---   [ Plan ] [ Every slot ] [ Upgrade order ] [ Where to get it ]
+--   [ Plan ] [ Crafted ] [ Upgrade order ] [ Where to get it ]
 --   +---------------------------------------------------+
 --   | +2.1%  3 pieces to swap in        [Equip all]     |  the verdict
 --   +---------------------------------------------------+
@@ -347,10 +347,10 @@ for i, m in ipairs(GA.MODES) do
 	tabs[m] = t
 end
 
--- what the list shows: the plan, every option per slot, or upgrade order
+-- what the list shows: the plan, what to craft, upgrade order, or the season's loot
 local VIEWS = {
 	{ key = "sets", label = "Plan", tip = "What to change: swaps, crests to spend, gems and enchants." },
-	{ key = "slots", label = "Every slot", tip = "Everything you own for each slot, ranked, with why." },
+	{ key = "crafted", label = "Crafted", tip = "What to craft, in order, at the highest item level: which stats and embellishment to put on each, within the 2 embellished pieces you can wear. Then every craftable piece ranked." },
 	{ key = "upgrades", label = "Upgrade order", tip = "Which piece to upgrade first: the gain from one more upgrade rank on each." },
 	{ key = "loot", label = "Where to get it", tip = "This season's loot for your spec, scored against your set: the best drops, and which dungeon (at which key) or raid boss to farm. Set the highest key and raid difficulty you can do." },
 }
@@ -870,30 +870,132 @@ local function planRows(r, all, mode, p, out)
 	end
 end
 
-local SLOT_GROUPS = { 1, 2, 3, 15, 5, 9, 10, 6, 7, 8, 11, 13, 16, 17 }
-local function slotRows(r, mode, p, out)
-	out[#out + 1] = { text = GREY .. ("Everything you own for each slot, ranked for your %s set. The %% is the change if it went in.|r"):format(GA.MODE_NAME[mode]) }
-	for _, g in ipairs(SLOT_GROUPS) do
-		local opts = GA.SlotOptions(g, mode)
-		if #opts > 0 then
-			out[#out + 1] = { header = g == 11 and "Rings" or g == 13 and "Trinkets" or GA.SLOT_NAME[g] }
-			for i, o in ipairs(opts) do
-				if i > ((g == 11 or g == 13) and 5 or 3) then break end
-				local it = o.it
-				local why = o.inBest and (it.known or "") or (o.slot and GA.Explain(it, o.slot, mode) or "")
-				local e = {
-					link = it.link, icon = iconOf(it), title = it.link,
-					gain = o.inBest and (GREEN .. "in set|r") or pct(o.gain, p),
-					sub = (o.where == "worn" and "worn" or "in bags") .. "  " .. GREY .. trackText(it) .. "|r"
-						.. (why ~= "" and ("\n" .. GREY .. why .. "|r") or ""),
-				}
-				if not o.inBest and o.where ~= "worn" and o.gain > 0 and o.slot then
-					e.act = { label = "Equip", tip = "Equip it in " .. GA.SLOT_NAME[o.slot] .. ".",
-						fn = function() equipPieces({ { slot = o.slot, cand = { it = it, bag = true } } }) end }
-				end
-				out[#out + 1] = e
-			end
+---------------------------------------------------------------------------
+-- Crafted: what to craft, in order, and every craftable piece ranked
+---------------------------------------------------------------------------
+local AGAINST = {
+	{ text = "Your gear fully upgraded", value = "maxed", tip = "Your pieces are counted at the top of their upgrade tracks, so a craft only ranks high if it stays good. The fairest use of your Sparks." },
+	{ text = "Your gear today", value = "now", tip = "Your pieces as they are now, plus the crests you hold: what a craft would add tonight." },
+}
+local EPIC = "|cffa335ee"
+-- "Bracers and Boots" for the pieces that use your embellishments
+local function embsWorn(list)
+	local t = {}
+	for _, e in ipairs(list or {}) do t[#t + 1] = plainName(e.it) end
+	return table.concat(t, " and ")
+end
+local function craftRow(c, n, j, p, opts)
+	local C = GA.Craft
+	local it, d = c.it, c.it.craft
+	local name = C.Name(c.id)
+	local stats, reagent = C.StatText(it)
+	local dot = GREY .. "  ·  |r"
+	local line = { GA.SLOT_NAME[c.slot] }
+	if stats then line[#line + 1] = YELLOW .. stats .. "|r" end
+	if it.addEmb then line[#line + 1] = it.addEmb.name
+	elseif d.emb then line[#line + 1] = "its own embellishment" end
+	if d.prof then line[#line + 1] = "Engineers only" end
+	local sub = { table.concat(line, dot) }
+	local old = c.old
+	local same = old and old.id == c.id
+	-- only the plan spells out the rest; the ranked list keeps to one line and its tooltip
+	local fit
+	if c.strip then fit = ("recraft your %s without its embellishment (2 at most)"):format(plainName(c.strip.it)) end
+	if opts.full then
+		local x = c.extras or {}
+		local add = {}
+		if x.ench then add[#add + 1] = x.ench.name end
+		if x.gem then add[#add + 1] = x.gem.name end
+		if x.socket then add[#add + 1] = "a socket (your old piece has one)" end
+		sub[#sub + 1] = GREY .. (same and "recraft the one you have" or old and ("replaces " .. plainName(old) .. ", ilvl " .. (old.ilvl or "?")) or "an empty slot")
+			.. (#add > 0 and ("; then add " .. table.concat(add, ", ")) or "") .. "|r"
+	elseif same then sub[1] = sub[1] .. dot .. GREY .. "recraft yours|r" end
+	if fit then sub[#sub + 1] = "|cffff9944" .. fit:gsub("^r", "R") .. "|r" end
+	if c.same then
+		local t = {}
+		for _, id in ipairs(c.same) do t[#t + 1] = C.Name(id) end
+		sub[#sub + 1] = GREY .. "Just as good: " .. table.concat(t, ", ") .. "|r"
+	end
+	if c.pair then sub[#sub + 1] = "|cffff9944" .. (c.pair == "Main hand and off hand" and "Craft both weapons: %+.1f%% together|r" or "Craft both " .. c.pair .. " pieces: %+.1f%% together|r"):format(pct(c.pairGain, p)) end
+	-- the tooltip: the crafting order, then why
+	local t = {}
+	t[#t + 1] = ("|cffffffffCrafting order|r\nItem level %d%s"):format(it.ilvl, it.ilvl > C.TOP and (", from %d with 10 Ascendant Venomstones (do that last)"):format(C.TOP) or ", with Myth Mistcrests at top quality")
+	if reagent then t[#t + 1] = "Stats: " .. reagent .. " (" .. stats .. ")"
+	elseif stats then t[#t + 1] = "Stats: " .. stats .. " (fixed)" end
+	if it.addEmb then t[#t + 1] = "Embellishment: " .. it.addEmb.name .. ", " .. C.EmbTip(it.addEmb)
+	elseif d.emb then t[#t + 1] = "Comes with its own embellishment, one of your 2."
+	elseif d.pick == 1 then t[#t + 1] = "Takes Engineering gadgets, not embellishments that add damage."
+	elseif c.blocked then t[#t + 1] = "No embellishment: both of your 2 are taken" .. (opts.full and " by crafts and gear that use them better" or " by " .. embsWorn(j.embs)) .. "."
+	else t[#t + 1] = "No embellishment helps here." end
+	t[#t + 1] = (C.IsTwoHander(it) and "4" or "2") .. " Sparks of Tides"
+	if #(c.alts or {}) > 1 then
+		t[#t + 1] = "\n|cffffffffEmbellishments on it, best first|r"
+		for i, a in ipairs(c.alts) do
+			if i > 4 then break end
+			t[#t + 1] = ("%+.2f%%  %s"):format(pct(a.gain, p), a.e.name)
 		end
+	end
+	if it.known then t[#t + 1] = "\n" .. it.known end
+	return {
+		icon = iconOf(it), title = ("%s%d.|r  %s%s|r"):format(GREY, n, EPIC, name), sub = table.concat(sub, "\n"),
+		gain = pct(c.gain, p), dim = opts.dim, tipTitle = EPIC .. name .. "|r", tip = table.concat(t, "\n"),
+	}
+end
+local function craftRows(j, p, out)
+	out[#out + 1] = { chips = AGAINST, label = "Against", sel = GA.Craft.Against(), set = function(v)
+		GA.Craft.SetAgainst(v)
+		win:Refresh()
+	end }
+	local show = j and (j.state ~= "work" and j or j.was)
+	if not show then
+		out[#out + 1] = { text = GREY .. "Trying every craft with every stat and embellishment...|r" }
+		return
+	end
+	if show.state == "failed" then
+		out[#out + 1] = { text = GREY .. "The ranking stopped on an error. Press the other choice above to try again.|r" }
+		return
+	end
+	out[#out + 1] = { header = "Craft in this order", right = GREY .. "gain|r" }
+	if #show.plan == 0 then
+		out[#out + 1] = { text = GREEN .. "Nothing you can craft beats this gear.|r" }
+	else
+		out[#out + 1] = { text = GREY .. "Embellished and plain crafts together, never more than 2 embellished. Each gain counts the crafts above it.|r" }
+		for i, c in ipairs(show.plan) do out[#out + 1] = craftRow(c, i, show, p, { full = true }) end
+	end
+	local worn = #show.embs > 0 and ("Your set already has %d embellished: %s."):format(#show.embs, embsWorn(show.embs)) or "Your set has no embellished pieces yet."
+	for _, sec in ipairs({ { "Every crafted armor piece, best first", show.armor }, { "Weapons, jewelry and trinkets", show.other } }) do
+		if #sec[2] > 0 then
+			out[#out + 1] = { gap = 6 }
+			out[#out + 1] = { header = sec[1], right = GREY .. "on its own|r" }
+			if sec[2] == show.armor then out[#out + 1] = { text = GREY .. worn .. " Each piece here is the only one you craft, with its best stats and an embellishment if it can have one.|r" } end
+			for i, c in ipairs(sec[2]) do out[#out + 1] = craftRow(c, i, show, p, { dim = c.gain <= GA.MinGain(p) }) end
+		end
+	end
+	if #show.cant > 0 then
+		local t = {}
+		for _, id in ipairs(show.cant) do t[#t + 1] = GA.Craft.Name(id) end
+		out[#out + 1] = { text = "|cffff9944You can't wear these now|r" .. GREY .. ", both embellishments are taken: " .. table.concat(t, ", ") .. ".|r" }
+	end
+	out[#out + 1] = { text = GREY .. "At item level 331 (weapons, necks and trinkets 337). Embellishment values are estimates from spell data unless your profile has them simmed.|r" }
+end
+local function craftVerdict(j, p)
+	equipB.fn = nil
+	equipB:Hide()
+	local show = j and (j.state ~= "work" and j or j.was)
+	cardAccent:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.9)
+	local first = show and show.plan[1]
+	if not show then
+		verdict:SetText("Working out your crafts...")
+		verdictSub:SetText("")
+	elseif not first then
+		verdict:SetText(GREEN .. "No craft beats your gear|r")
+		verdictSub:SetText(GREY .. (GA.Craft.Against() == "maxed" and "once it's fully upgraded" or "as it is today") .. "|r")
+	else
+		verdict:SetText(("%s%+.1f%%|r  Craft %s"):format(GREEN, pct(first.gain, p), GA.Craft.Name(first.id)))
+		local n = #show.plan
+		verdictSub:SetText(GREY .. (n > 1 and ("all %d crafts: %s%+.1f%%|r"):format(n, GREEN, pct(show.total, p)) or "the only craft worth making")
+			.. GREY .. (j.state == "work" and "  |  " .. YELLOW .. "updating...|r" or "") .. "|r")
+		cardAccent:SetColorTexture(0.4, 1, 0.4, 0.9)
 	end
 end
 
@@ -1315,7 +1417,7 @@ function win:Refresh()
 	if not p then
 		specText:SetText("")
 		verdict:SetText("No profile for your spec yet")
-		verdictSub:SetText("Beast Mastery Hunter, Frost Mage, Havoc Demon Hunter, Holy Priest, all three Warrior specs, and Retribution and Protection Paladin have one.")
+		verdictSub:SetText("Beast Mastery Hunter, Frost Mage, Havoc Demon Hunter, Holy Priest, all three Warrior specs, Retribution and Protection Paladin, and all three Death Knight specs have one.")
 		equipB:Hide()
 		showRows({})
 		return
@@ -1324,6 +1426,7 @@ function win:Refresh()
 	local mode = GA.ViewMode()
 	local r, all = GA.Result(mode)
 	local view = GA.DB().view or "sets"
+	if not viewBtns[view] or (view == "crafted" and not GA.Craft) then view = "sets" end -- (a view that's gone)
 	for k, b in pairs(viewBtns) do b:Paint(k == view) end
 	if not r then
 		verdict:SetText("Reading your gear...")
@@ -1344,6 +1447,14 @@ function win:Refresh()
 		lootVerdict(mode, p)
 		local out = {}
 		lootRows(r, mode, p, out)
+		showRows(out)
+		return
+	end
+	if view == "crafted" then
+		local j = GA.Craft.Get(mode)
+		craftVerdict(j, p)
+		local out = {}
+		craftRows(j, p, out)
 		showRows(out)
 		return
 	end
@@ -1387,8 +1498,7 @@ function win:Refresh()
 	end
 	-- the list
 	local out = {}
-	if view == "slots" then slotRows(r, mode, p, out)
-	elseif view == "upgrades" then upgradeRows(r, mode, p, out)
+	if view == "upgrades" then upgradeRows(r, mode, p, out)
 	else planRows(r, all, mode, p, out) end
 	showRows(out)
 end
@@ -1398,6 +1508,7 @@ function win:Show_() win:Refresh() end
 
 
 GA.OnSolved = function() if win:IsShown() then win:Refresh() end end
+if GA.Craft then GA.Craft.OnReady = function() if win:IsShown() and GA.DB().view == "crafted" then win:Refresh() end end end
 GA.OnLootReady = function() if win:IsShown() and GA.DB().view == "loot" then win:Refresh() end end
 
 -- a set saved or changed in the equipment manager: the button may change

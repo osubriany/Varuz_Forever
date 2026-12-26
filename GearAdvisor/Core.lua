@@ -331,6 +331,7 @@ local function pairWith(d, p, scale)
 	for _, id in ipairs(d.items) do w[id] = true end
 	return w
 end
+GA.PairWith = pairWith
 local function pairBonus(set, aoe)
 	local v = 0
 	for _, it in pairs(set) do
@@ -401,6 +402,7 @@ end
 -- (24 Dec 2026). One rate for everything made a copy still to be upgraded look better
 -- than the same item already there.
 local RATE = { main = 1.0094, second = 1.0043, jewelry = 1.0063, damage = 1.0145, mixed = 1.012 }
+GA.RATE = RATE
 -- an effect grows by what it gives: a main stat, a secondary stat or damage
 local function effectRate(lines, p)
 	local prim, damage = primaryOf(p), false
@@ -566,6 +568,11 @@ local function readItem(link, tip)
 			if need then setLines[#setLines + 1] = { tonumber(need), rest } end
 		end
 	end
+	-- (Frost Death Knight: a two-hander works, but trails a weapon in each hand)
+	local function twoHanded()
+		if not (p.twoHandShare and equipLoc == "INVTYPE_2HWEAPON") then return end
+		it.flat, it.flatAoe = it.flat + p.twoHandShare * p.baseDps, it.flatAoe + p.twoHandShare * p.baseDps
+	end
 	it.fxRate = effectRate(effectLines, p)
 	if known then
 		-- calibrated value, scaled by this copy's own effect number (or item level)
@@ -582,7 +589,9 @@ local function readItem(link, tip)
 		if known.with then it.with = pairWith(known.with, p, scale) end
 		it.known = known.note
 		it.knownRank = known.rank
+		twoHanded()
 	else
+		twoHanded()
 		for _, text in ipairs(effectLines) do
 			local lower = text:lower()
 			local emb
@@ -598,7 +607,9 @@ local function readItem(link, tip)
 				if emb.share then
 					it.flat = it.flat + emb.share * p.baseDps
 					it.flatAoe = it.flatAoe + emb.share * p.baseDps
+					it.embFlat = (it.embFlat or 0) + emb.share * p.baseDps -- (what recrafting it away would lose)
 				elseif e then
+					e.emb = true
 					it.procs[#it.procs + 1] = e
 				end
 			elseif e then
@@ -644,6 +655,14 @@ local function readItem(link, tip)
 	return it
 end
 GA.ReadItem = readItem
+GA.HasteFrac = hasteFrac
+GA.TwoHand = twoHand
+-- the slots a kind of item goes in for this profile, and whether it's held with Titan's Grip
+function GA.SlotsFor(p, equipLoc)
+	local grip = p.titanGrip and equipLoc == "INVTYPE_2HWEAPON" or nil
+	if grip or (p.dualWield and equipLoc == "INVTYPE_WEAPON") then return EITHER_HAND, grip end
+	return LOC_SLOTS[equipLoc]
+end
 
 ---------------------------------------------------------------------------
 -- Diminishing returns (level 90, from Wowhead / MythicDrake / Maxroll):
@@ -1414,6 +1433,24 @@ function GA.GainForItemMaxed(it, mode)
 	return bestGain, bestSlot, bestGain / p.baseDps * 100
 end
 
+-- For the crafts (GearAdvisor/Craft.lua): a mode's best set as a table to try things
+-- in, its score and the slots that can't be judged. maxed: every piece at the top of
+-- its upgrade track.
+function GA.CraftBase(mode, maxed)
+	local r = results[mode]
+	if not r then return nil end
+	local set = {}
+	for slot, c in pairs(r.best) do set[slot] = maxed and GA.MaxedCopy(c.it.base or c.it) or c.it end
+	return set, (GA.ScoreIn(mode, set)), r.locked or {}
+end
+function GA.ScoreIn(mode, set)
+	local was = scoring
+	scoring = mode
+	local s = scoreSet(set)
+	scoring = was
+	return s
+end
+
 -- A read item fully upgraded against your set fully upgraded, per set:
 -- { st = {g, slot, pct}, aoe = ... }, plus the rank it was taken to ("6/6").
 -- nil when it's already at the top of its track (as it drops is the answer).
@@ -1644,10 +1681,40 @@ local function optionFor(p, slot, it, e)
 	return nil
 end
 
+-- Death Knights engrave a runeforge instead of a weapon enchant (p.runes). Which
+-- rune each weapon of this set should have: { [16] = option, [17] = option }.
+local function hasSpell(id)
+	if C_SpellBook and C_SpellBook.IsSpellKnown and plain(safe(C_SpellBook.IsSpellKnown, id)) then return true end
+	return IsPlayerSpell and plain(safe(IsPlayerSpell, id)) or false
+end
+local function runesFor(p, best)
+	if not p.runes then return nil end
+	local mh, oh = best[16] and best[16].it, best[17] and best[17].it
+	if oh and enchantGroup(17, oh) ~= 16 then oh = nil end
+	local hands = (mh and 1 or 0) + (oh and 1 or 0)
+	local function wears(it, name) return it and it.ench and it.ench.text and it.ench.text:find(name, 1, true) and true or false end
+	for _, l in ipairs(p.runes) do
+		if (not l.hands or l.hands == hands) and (not l.talent or hasSpell(l.talent)) then
+			local main, off = l.main, l.off
+			if l.also and wears(mh, l.also) then main = l.also end
+			-- (the two work the same the other way round: no need to swap them)
+			if l.either and wears(mh, off) and wears(oh, main) then main, off = off, main end
+			local out = {}
+			for _, o in ipairs(p.enchants[16]) do
+				if o.match == main then out[16] = o end
+				if o.match == (off or main) then out[17] = o end
+			end
+			return out
+		end
+	end
+	return nil
+end
+
 function finish(mode, r, wornSet)
 	local p = GA.Profile()
 	if not (p and p.gems and p.enchants) then return end
 	local w = GA.Weights(mode)
+	local runes = runesFor(p, r.best)
 	-- buffs only: the measured "other" rating minus what worn gems and enchants give
 	local base = {}
 	for _, s in ipairs(SECONDARY) do base[s] = other[s] or 0 end
@@ -1665,6 +1732,7 @@ function finish(mode, r, wornSet)
 		local rr, agi, ce, flat = {}, agi0, 0, 0
 		for _, s in ipairs(SECONDARY) do rr[s] = base[s] end
 		local colors, powerful = {}, false
+		local engraved = {} -- (the same rune on both weapons counts once)
 		for slot, c in pairs(r.best) do
 			for _, g in ipairs(c.it.gems or {}) do
 				for s, v in pairs(g.r) do rr[s] = rr[s] + v end
@@ -1680,7 +1748,8 @@ function finish(mode, r, wornSet)
 				if o and next(er) == nil and ea == 0 and ece == 0 then er, ea, ece = o.r or {}, o.agi or 0, o.critEff or 0 end
 				for s, v in pairs(er) do rr[s] = rr[s] + v end
 				agi, ce = agi + ea, ce + ece
-				if o and o.flatShare then flat = flat + o.flatShare * p.baseDps end
+				if o and o.flatShare and not (o.rune and engraved[o.name]) then flat = flat + o.flatShare * p.baseDps end
+				if o and o.rune then engraved[o.name] = true end
 			end
 		end
 		if powerful then
@@ -1699,7 +1768,7 @@ function finish(mode, r, wornSet)
 	for slot, c in pairs(r.best) do
 		for i = 1, (c.it.sockets or 0) do slots[#slots + 1] = { kind = "socket", slot = slot, it = c.it, index = i } end
 		local g = enchantGroup(slot, c.it)
-		if g and p.enchants[g] then slots[#slots + 1] = { kind = "ench", slot = slot, it = c.it, group = g } end
+		if g and p.enchants[g] then slots[#slots + 1] = { kind = "ench", slot = slot, it = c.it, group = g, only = g == 16 and runes and runes[slot] and { runes[slot] } or nil } end
 	end
 	local colors, haveDiamond, powerful = {}, false, false
 	local nSockets = 0
@@ -1724,7 +1793,7 @@ function finish(mode, r, wornSet)
 	while #open > 0 do
 		local bestI, bestO, bestG = nil, nil, -math.huge
 		for i, s in ipairs(open) do
-			local opts = s.kind == "socket" and p.gems or p.enchants[s.group]
+			local opts = s.kind == "socket" and p.gems or s.only or p.enchants[s.group]
 			for _, o in ipairs(opts) do
 				if not (o.diamond and haveDiamond) then
 					local g = gainFor(o)
@@ -1821,7 +1890,8 @@ function finish(mode, r, wornSet)
 			if not same then
 				if not o.noDps then
 					todo[#todo + 1] = { slot = want.slot, it = it, kind = "ench", to = o.name, opt = o, from = e and e.text,
-						text = e and ("re-enchant to %s (now: %s)"):format(o.name, e.text or "?") or ("enchant: %s"):format(o.name) }
+						text = o.rune and ("engrave %s at a runeforge%s"):format(o.name, e and e.text and (" (now: %s)"):format(e.text) or "")
+							or e and ("re-enchant to %s (now: %s)"):format(o.name, e.text or "?") or ("enchant: %s"):format(o.name) }
 				elseif not e then
 					todo[#todo + 1] = { slot = want.slot, it = it, kind = "ench", to = o.name, opt = o, noDps = true,
 						text = ("not enchanted: %s (no %s)"):format(o.name, p.healer and "healing" or "damage") }
@@ -1835,6 +1905,30 @@ function finish(mode, r, wornSet)
 	r.finishPct = pct(planValue - nowValue)
 end
 GA.Finish = finish
+
+-- The profile's best gem ("gem") or enchant ("ench") for a piece that isn't yours yet,
+-- beside the rest of `set`: its option, nil when the slot takes none.
+function GA.BestExtra(kind, slot, it, set, mode)
+	local p = GA.Profile()
+	local g = kind == "ench" and enchantGroup(slot, it)
+	local opts = kind == "gem" and p.gems or g and p.enchants and p.enchants[g]
+	if g == 16 and p.runes then return { name = "a rune at a runeforge", rune = true } end
+	local best, top
+	for _, o in ipairs(opts or {}) do
+		if not o.diamond then
+			local ce = o.critEff or 0
+			ce = p.critEffShare and p.baseDps * p.critEffShare * ce or p.baseDps * critChance() * (ce / 100) / (1 + critChance())
+			local flat = (o.flatShare or 0) * p.baseDps + ce
+			local r = o.r or {}
+			set.extra = { agi = o.agi or 0, wdps = 0, sockets = 0, flat = flat, flatAoe = flat, procs = {}, setProcs = {},
+				r = { crit = r.crit or 0, haste = r.haste or 0, mastery = r.mastery or 0, vers = r.vers or 0 } }
+			local s = GA.ScoreIn(mode, set)
+			set.extra = nil
+			if not top or s > top then best, top = o, s end
+		end
+	end
+	return best
+end
 
 -- To-dos for one item in a mode's best set (tooltips, character sheet).
 function GA.TodoFor(it, mode)
