@@ -273,7 +273,8 @@ help:SetScript("OnEnter", function(self)
 	for _, l in ipairs({
 		"Every % is estimated " .. GA.Throughput() .. " against what you wear now.",
 		(p and p.weightSource or "It weighs what you wear and carry: stat weights from SimC (MythicSim, 12.1.7),") .. " the game's diminishing returns past 30%, tier bonuses, the 2-embellishment cap, sockets, and trinket and item effects. Tier, effects and weapon DPS are estimates.",
-		GA.DB().crests ~= false and "Pieces on an upgrade track are also weighed upgraded as far as the crests you hold allow (20 a rank). /varuz gear crests off stops this." or "Crest upgrades are off: /varuz gear crests on.",
+		GA.DB().crests ~= false and "Pieces on an upgrade track are also weighed upgraded as far as the crests you hold allow (at your price for a rank, discounts included). /varuz gear crests off stops this." or "Crest upgrades are off: /varuz gear crests on.",
+		"Catalyst charges are planned too: it tries every mix of converted and other pieces over the five set slots. /varuz gear catalyst off stops this.",
 		"Equip all puts the set on and saves it as an equipment set (\"Varuz Single Target\" / \"Varuz AoE\"). Items either set uses are never marked Sell.",
 		"Where to get it reads this season's loot from the Adventure Guide for the key level and raid difficulty you pick, and ranks drops, dungeons and bosses by what they add.",
 		"Hover an item for its tooltip; shift-click links it in chat.",
@@ -754,7 +755,19 @@ local function trackText(it)
 end
 -- "upgrade to Hero 5/6 (ilvl 272) for 60 Hero crests"
 local function upText(u)
-	return ("upgrade to %s %d/%d (ilvl %d) for %d %s crests"):format(u.tier, u.rank, u.max, u.ilvl, u.cost, u.tier)
+	local price = u.cost == 0 and "free: you've reached this item level in this slot before"
+		or ("for %d %s crests%s"):format(u.cost, u.tier, (u.free or 0) > 0 and (", the first %s free"):format(u.free == 1 and "rank" or u.free .. " ranks") or "")
+	return ("upgrade to %s %d/%d (ilvl %d)%s%s"):format(u.tier, u.rank, u.max, u.ilvl, u.cost == 0 and ", " or " ", price)
+end
+-- the tracks your Warband discount covers, for a note over the crest lists
+local function discountText()
+	if not ns.CrestPrice then return nil end
+	local parts, low = {}, nil
+	for _, tier in ipairs({ "Adventurer", "Veteran", "Champion", "Hero", "Myth" }) do
+		local price, less = ns.CrestPrice(tier)
+		if less then parts[#parts + 1] = tier low = price end
+	end
+	return low and ("Warband discount: %s ranks cost you %d crests, not 20."):format(table.concat(parts, ", "), low) or nil
 end
 local function crestsHeld()
 	if not ns.CrestCount then return "" end
@@ -766,7 +779,52 @@ local function crestsHeld()
 	return table.concat(parts, ", ")
 end
 
+-- the Catalyst: what to convert now, and what the next charge is for
+local function catalystRows(r, mode, p, out)
+	local cat, nxt = r.cat, r.catNext
+	if not (cat or nxt) then
+		if (r.charges or 0) > 0 then
+			out[#out + 1] = { header = "Catalyst", right = GREY .. ("%d charge%s|r"):format(r.charges, r.charges == 1 and "" or "s") }
+			out[#out + 1] = { text = GREY .. (r.charges >= GA.CATALYST.max and "Nothing you carry is worth converting now, but you're at the charge cap.|r"
+				or "Nothing you carry is worth a charge now: save it.|r") }
+			out[#out + 1] = { gap = 6 }
+		end
+		return
+	end
+	local function row(e, later)
+		local it = e.cand.it
+		local base = it.base or it
+		local where = e.cand.worn and "worn" or "in bags"
+		local sub = ("%s  %s  %s, %s"):format(GA.SLOT_NAME[e.slot], GREY .. "·|r", trackText(base), where)
+		if e.already then sub = sub .. "\n" .. GREY .. "Already in the list above.|r"
+		elseif later then sub = sub .. "\n" .. GREY .. "Keep it for this.|r"
+		else
+			if it.up then sub = sub .. "\n" .. YELLOW .. "Also " .. upText(it.up) .. "|r" end
+			if not e.cand.catBoth then
+				sub = sub .. "\n|cffffaa33Only the " .. GA.MODE_NAME[mode] .. " set wants this converted: charges can't be taken back.|r"
+			end
+		end
+		out[#out + 1] = { link = base.link, icon = iconOf(base), title = base.link, sub = sub, dim = later,
+			tip = "Converting keeps its item level, stats, sockets and effect, and makes it count toward your set. The set bonus comes from all the pieces together, so the gain is shown once, at the top." }
+	end
+	if cat then
+		local n = #cat.list
+		out[#out + 1] = { header = ("Convert at the Catalyst  " .. GREY .. "(%d of your %d charge%s)|r"):format(n, r.charges, r.charges == 1 and "" or "s"),
+			right = GREEN .. ("%+.1f%%|r " .. GREY .. "together|r"):format(pct(cat.gain, p)) }
+		out[#out + 1] = { text = GREY .. ("Your planned set then has %d set pieces (you wear %d now).|r"):format(r.tierBest or 0, r.tierWorn or 0) }
+		for _, e in ipairs(cat.list) do row(e) end
+	end
+	if nxt then
+		if cat then out[#out + 1] = { gap = 6 } end
+		out[#out + 1] = { header = nxt.extra == 1 and "With your next Catalyst charge" or ("With %d more Catalyst charges"):format(nxt.extra),
+			right = GREEN .. ("%+.1f%%|r"):format(pct(nxt.gain, p)) }
+		for _, e in ipairs(nxt.list) do if not e.already then row(e, true) end end
+	end
+	out[#out + 1] = { gap = 6 }
+end
+
 local function planRows(r, all, mode, p, out)
+	catalystRows(r, mode, p, out)
 	local otherMode = mode == "aoe" and "st" or "aoe"
 	-- 1. swaps
 	if #r.swaps > 0 then
@@ -777,6 +835,7 @@ local function planRows(r, all, mode, p, out)
 			local base = it.base or it
 			local sub = ("%s  %s  replaces %s"):format(GA.SLOT_NAME[s.slot], GREY .. "·|r", s.from and (s.from.link or plainName(s.from)) or "nothing")
 			if it.up then sub = sub .. "\n" .. YELLOW .. "Then " .. upText(it.up) .. "|r " .. GREY .. "(counted in the gain)|r" end
+			if it.cat then sub = sub .. "\n" .. YELLOW .. "Then convert it at the Catalyst|r " .. GREY .. "(counted in the gain)|r" end
 			if not s.cand.both then sub = sub .. "\n" .. "|cffffaa33Only the " .. GA.MODE_NAME[mode] .. " set wants this.|r" end
 			local why = GA.Explain(it, s.slot, mode)
 			out[#out + 1] = {
@@ -1002,6 +1061,9 @@ end
 local function upgradeRows(r, mode, p, out)
 	local list = GA.UpgradeOptions(mode)
 	out[#out + 1] = { text = GREY .. ("Crests you hold: %s.|r"):format(crestsHeld() ~= "" and crestsHeld() or "none") }
+	local less = discountText()
+	if less then out[#out + 1] = { text = GREEN .. less .. "|r", tip = "Another of your characters finished these tracks this season." } end
+	catalystRows(r, mode, p, out)
 	-- 1. what the plan already spends your crests on (the same as the Plan view)
 	local planned = {}
 	for _, s in ipairs(r.spend or {}) do planned[#planned + 1] = s end
@@ -1031,7 +1093,8 @@ local function upgradeRows(r, mode, p, out)
 		local it = u.it.base or u.it
 		out[#out + 1] = {
 			link = it.link, icon = iconOf(it), title = it.link, gain = u.pct,
-			sub = ("%s  %s  %s, %d rank%s left"):format(GA.SLOT_NAME[u.slot], GREY .. "·|r", trackText(u.it), u.steps, u.steps == 1 and "" or "s"),
+			sub = ("%s  %s  %s, %d rank%s left, next: %s"):format(GA.SLOT_NAME[u.slot], GREY .. "·|r", trackText(u.it), u.steps, u.steps == 1 and "" or "s",
+				u.cost == 0 and "free" or ("%d %s crests"):format(u.cost, u.track or "")),
 			dim = i > 6,
 		}
 	end
@@ -1476,6 +1539,7 @@ function win:Refresh()
 		sub[#sub + 1] = "for " .. TAB_LABEL[mode] .. ", from what you carry"
 		cardAccent:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.9)
 	end
+	if r.cat then sub[#sub + 1] = ("Catalyst: %s%+.1f%%|r"):format(GREEN, pct(r.cat.gain, p)) end
 	if crestGain > 0 then sub[#sub + 1] = ("crests: %s%+.1f%%|r"):format(GREEN, pct(crestGain, p)) end
 	if todoLeft > 0 then sub[#sub + 1] = ("gems/enchants: %s%+.1f%%|r"):format(GREEN, r.finishPct or 0) end
 	if GA.Solving and GA.Solving() then sub[#sub + 1] = YELLOW .. "re-checking...|r" end
@@ -1618,10 +1682,16 @@ function ns.GearCommand(arg)
 		print(P .. "GearAdvisor " .. (d.autoSwap and "equips the matching set by itself when your talent loadout or a Mythic+ key calls for it (out of combat)"
 			or "only suggests the matching set"))
 	elseif arg:match("^crests") then
-		d.crests = (not arg:match("off")) and nil or false
+		d.crests = nil
+		if arg:match("off") then d.crests = false end
 		GA.Invalidate(true)
 		print(P .. "GearAdvisor " .. (d.crests == false and "weighs pieces as they are now"
 			or "also weighs pieces upgraded with the crests you hold"))
+	elseif arg:match("^catalyst") then
+		d.catalyst = nil
+		if arg:match("off") then d.catalyst = false end
+		GA.Invalidate(true)
+		print(P .. "GearAdvisor " .. (d.catalyst == false and "leaves the Catalyst out of the plan" or "plans your Catalyst charges too"))
 	elseif arg == "status" then
 		-- what GearAdvisor sees (for troubleshooting)
 		local p, id = GA.Profile()
@@ -1659,7 +1729,7 @@ function ns.GearCommand(arg)
 			GA.Invalidate(true)
 			print(P .. ("GearAdvisor: %s weight is now %s (both sets, this spec)"):format(stat:lower(), n))
 		else
-			print(P .. "/varuz gear [aoe | st | equip [st|aoe] | auto on|off | crests on|off | loadout st|aoe|clear | status | reset | weight <" .. GA.PrimaryName():lower() .. "|mastery|crit|haste|vers|wdps> <number>]")
+			print(P .. "/varuz gear [aoe | st | equip [st|aoe] | auto on|off | crests on|off | catalyst on|off | loadout st|aoe|clear | status | reset | weight <" .. GA.PrimaryName():lower() .. "|mastery|crit|haste|vers|wdps> <number>]")
 		end
 	end
 	if win:IsShown() then win:Refresh() end

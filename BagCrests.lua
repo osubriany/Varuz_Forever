@@ -29,12 +29,93 @@ local function findCrests()
 	end
 end
 
+---------------------------------------------------------------------------
+-- What an upgrade rank costs this character (Midnight Season 2)
+--   * free up to the highest item level this character has reached in that slot
+--   * half price on a track one of your other characters has finished (the
+--     "of the Mist" achievements), 20 crests otherwise
+-- The upgrade vendor's own prices win: they're noted when you put an item in.
+---------------------------------------------------------------------------
+local FULL_PRICE, ALT_PRICE = 20, 10
+-- (a new season: replace these)
+local DONE = { Adventurer = 62410, Veteran = 62411, Champion = 62412, Hero = 62414, Myth = 62416 }
+-- item levels above rank 1 on a 6-rank track (Hero: 305/308/311/315/318/321)
+local UP_OFF = { 0, 3, 6, 10, 13, 16 }
+local function plain(v) if v ~= nil and not isSecret(v) then return v end end
+
+local function rulePrice(tier)
+	local id = DONE[tier]
+	if not (id and GetAchievementInfo) then return FULL_PRICE end
+	local ok, _, _, _, done, _, _, _, _, _, _, _, _, mine = pcall(GetAchievementInfo, id)
+	if ok and plain(done) and not plain(mine) then return ALT_PRICE end
+	return FULL_PRICE
+end
+local function seenPrices(create)
+	local db = _G.VaruzForeverDB
+	local who = plain(safe(UnitGUID, "player"))
+	if type(db) ~= "table" or type(who) ~= "string" then return nil end
+	if create then
+		db.crestPrice = db.crestPrice or {}
+		db.crestPrice[who] = db.crestPrice[who] or {}
+	end
+	return db.crestPrice and db.crestPrice[who]
+end
+-- Crests one paid rank of a track costs you, and whether that's a discount.
+function ns.CrestPrice(tier)
+	local price = rulePrice(tier)
+	local seen = seenPrices()
+	local s = seen and seen[ns.CrestID(tier) or 0]
+	-- (a price from before you earned the discount no longer counts)
+	if s and s.rule == price then price = s.price end
+	return price, price < FULL_PRICE
+end
+-- The crests `steps` more ranks cost an item now at `ilvl`, rank `cur` of `max`,
+-- and how many of those ranks are free.
+function ns.CrestCost(link, tier, ilvl, cur, max, steps)
+	local price = ns.CrestPrice(tier)
+	local get = C_ItemUpgrade and C_ItemUpgrade.GetHighWatermarkForItem
+	local top = get and plain(safe(get, link))
+	local cost, free = 0, 0
+	for k = 1, steps do
+		local a, b = UP_OFF[cur], UP_OFF[cur + k]
+		local at = ilvl + ((max == #UP_OFF and a and b) and b - a or k * 3)
+		if type(top) == "number" and at <= top then free = free + 1 else cost = cost + price end
+	end
+	return cost, free
+end
+
+-- the vendor's own price for the item you put in
+local function notePrices()
+	local info = C_ItemUpgrade and C_ItemUpgrade.GetItemUpgradeItemInfo and safe(C_ItemUpgrade.GetItemUpgradeItemInfo)
+	if type(info) ~= "table" then return end
+	local changed = false
+	for _, lvl in ipairs(plain(info.upgradeLevelInfos) or {}) do
+		for _, c in ipairs(plain(lvl.currencyCostsToUpgrade) or {}) do
+			local cost, id, d = plain(c.cost), plain(c.currencyID), plain(c.discountInfo)
+			if type(cost) == "number" and cost > 0 and not (type(d) == "table" and plain(d.isPartialTwoHandDiscount)) then
+				for tier in pairs(TIER) do
+					if id and ns.CrestID(tier) == id then
+						local was, rule = ns.CrestPrice(tier), rulePrice(tier)
+						if was ~= cost then changed = true end
+						local seen = seenPrices(true)
+						if seen then seen[id] = { price = cost, rule = rule } end
+					end
+				end
+			end
+		end
+	end
+	if changed and ns.GearAdvisor and ns.GearAdvisor.Invalidate then ns.GearAdvisor.Invalidate() end
+end
+local vendor = CreateFrame("Frame")
+pcall(vendor.RegisterEvent, vendor, "ITEM_UPGRADE_MASTER_SET_ITEM")
+vendor:SetScript("OnEvent", function() C_Timer.After(0.1, notePrices) end)
+
 -- "Upgrade Level: Hero 2/6"
 local TRACK = (ITEM_UPGRADE_TOOLTIP_FORMAT_STRING or "Upgrade Level: %s %d/%d")
 	:gsub("[%^%$%(%)%.%[%]%*%+%-%?]", "%%%0"):gsub("%%s", "(.-)"):gsub("%%d", "(%%d+)")
 
 -- tiers you can still upgrade gear on, from what you wear
--- (tier -> upgrade steps left on what you wear)
+-- (tier -> crests that finishing what you wear would cost)
 local usable, dirty = {}, true
 local function readGear()
 	wipe(usable)
@@ -50,7 +131,11 @@ local function readGear()
 					local t, cur, max = text:match(TRACK)
 					if t and TIER[t] then
 						local left = tonumber(max) - tonumber(cur)
-						if left > 0 then usable[t] = (usable[t] or 0) + left end
+						if left > 0 then
+							local link = GetInventoryItemLink("player", slot)
+							local ilvl = plain(safe(C_Item.GetDetailedItemLevelInfo, link)) or 0
+							usable[t] = (usable[t] or 0) + ns.CrestCost(link, t, ilvl, tonumber(cur), tonumber(max), left)
+						end
 						break
 					end
 				end
@@ -76,15 +161,14 @@ function ns.CrestCount(tier)
 end
 
 -- The currency ID of a tier's crests, and how many what you wear could still take
--- (at the full price of a step; CrestConvert.lua warns with it).
+-- (at your price for a rank; CrestConvert.lua warns with it).
 function ns.CrestID(tier)
 	ns.CrestCount(tier)
 	return crestID and crestID[tier]
 end
-local PER_STEP = 20
 function ns.CrestNeed(tier)
 	if dirty then readGear() end
-	return (usable[tier] or 0) * PER_STEP
+	return usable[tier] or 0
 end
 
 function ns.CrestText()

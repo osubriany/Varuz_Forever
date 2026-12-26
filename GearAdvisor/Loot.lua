@@ -537,6 +537,8 @@ local function tokenCopy(base, ilvl, like, link)
 	up.trackName, up.track = like and like.trackName, like and like.track
 	up.upCur, up.upMax = like and like.upCur, like and like.upMax
 	up.tokenLink = link
+	-- (counts with pieces planned for the Catalyst, also when you own none of the set yet)
+	up.setID = GA.tierSet or up.setID
 	return up
 end
 

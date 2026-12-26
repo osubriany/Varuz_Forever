@@ -290,7 +290,7 @@ GA.OnNewUpgrades = function(fresh)
 		local parts = {}
 		for _, mode in ipairs(GA.MODES) do
 			local s = f.modes[mode]
-			if s then parts[#parts + 1] = ("%s %+.1f%% (%s)"):format(GA.MODE_NAME[mode], s.gain / p.baseDps * 100, GA.SLOT_NAME[s.slot]) end
+			if s then parts[#parts + 1] = ("%s %+.1f%% (%s%s)"):format(GA.MODE_NAME[mode], s.gain / p.baseDps * 100, GA.SLOT_NAME[s.slot], s.cand.it.cat and ", once converted at the Catalyst" or "") end
 		end
 		print(P .. GREEN .. "GearAdvisor: new upgrade|r " .. f.link .. "  " .. table.concat(parts, ", ") .. GREY .. "  (/varuz gear)|r")
 		if UIErrorsFrame then UIErrorsFrame:AddMessage("GearAdvisor: new upgrade " .. f.link, 0.3, 1, 0.4) end

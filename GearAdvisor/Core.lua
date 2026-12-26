@@ -784,6 +784,11 @@ local function grownCopy(it, d)
 	return up
 end
 GA.GrownCopy = grownCopy
+-- what `steps` more ranks cost you in crests, and how many of them are free (BagCrests.lua)
+local function crestCost(it, steps, p)
+	if ns.CrestCost and it.trackName then return ns.CrestCost(it.link, it.trackName, it.ilvl or 0, it.upCur, it.upMax, steps) end
+	return steps * (p.crestsPerStep or 20), 0
+end
 -- `it` upgraded `steps` ranks
 local function upgradedCopy(it, steps, p)
 	local d = upgradeIlvls(it, steps, p)
@@ -791,7 +796,8 @@ local function upgradedCopy(it, steps, p)
 	up.base = it
 	up.ilvl = (it.ilvl or 0) + d
 	up.upCur = it.upCur + steps
-	up.up = { steps = steps, cost = steps * (p.crestsPerStep or 20), tier = it.trackName, ilvl = up.ilvl,
+	local cost, free = crestCost(it, steps, p)
+	up.up = { steps = steps, cost = cost, free = free, tier = it.trackName, ilvl = up.ilvl,
 		rank = up.upCur, max = it.upMax }
 	return up
 end
@@ -799,9 +805,9 @@ end
 local function upgradeVariants(out, c, p)
 	local it = c.it
 	if not (it.upCur and it.upMax and it.upCur < it.upMax and it.trackName) then return end
-	local per = p.crestsPerStep or 20
-	local can = math.min(it.upMax - it.upCur, math.floor((crestBudget[it.trackName] or 0) / per))
-	for s = 1, can do
+	if db().crests == false then return end
+	for s = 1, it.upMax - it.upCur do
+		if crestCost(it, s, p) > (crestBudget[it.trackName] or 0) then break end
 		out[#out + 1] = { it = upgradedCopy(it, s, p), bag = c.bag, slot = c.slot, worn = c.worn, key = c.key }
 	end
 end
@@ -830,10 +836,64 @@ local function readCrestBudget()
 		crestBudget[tier] = ns.CrestCount(tier)
 	end
 end
+---------------------------------------------------------------------------
+-- The Catalyst: turns a piece of this season's gear for a set slot into your
+-- class set. Since patch 12.1 the piece keeps its own stats, sockets and effect,
+-- so the converted copy is the same piece counting toward the set.
+---------------------------------------------------------------------------
+-- (a new season: its charge currency, and each track's item level at rank 1)
+local CATALYST = { currency = 3465, max = 8, untracked = 290,
+	floor = { Adventurer = 266, Veteran = 279, Champion = 292, Hero = 305, Myth = 318 } }
+local CHARGE_PRICE = 0.002 -- a charge has to add this much (of your DPS) to be spent
+local charges = 0 -- read when a solve starts
+local function chargesHeld()
+	local info = C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo and safe(C_CurrencyInfo.GetCurrencyInfo, CATALYST.currency)
+	local n = type(info) == "table" and plain(info.quantity)
+	return type(n) == "number" and n or 0
+end
+GA.CatalystCharges, GA.CATALYST = chargesHeld, CATALYST
+local function thisSeason(it)
+	if it.trackName then return (it.ilvl or 0) >= (CATALYST.floor[it.trackName] or math.huge) end
+	return (it.ilvl or 0) >= CATALYST.untracked
+end
+-- the set your own pieces of this season belong to; a stand-in when you have none
+local function tierSet(pool, wornSet)
+	local id, top = "catalyst", 0
+	local function look(it)
+		if it.setID and it.trackName and TIER_SLOT[it.slots[1]] and #it.setProcs == 0 and thisSeason(it) and it.ilvl > top then
+			id, top = it.setID, it.ilvl
+		end
+	end
+	for _, c in ipairs(pool) do look(c.it) end
+	for _, it in pairs(wornSet) do look(it) end
+	return id
+end
+local function convertible(c, set)
+	local it = c.it
+	if not (TIER_SLOT[it.slots[1]] and it.usable) or it.setID == set or not thisSeason(it) then return false end
+	local can, IL = C_Item.IsItemConvertibleAndValidForPlayer, ItemLocation
+	if not (can and IL) then return false end
+	local loc
+	if c.bag then loc = safe(IL.CreateFromBagAndSlot, IL, c.bag, c.slot) else loc = safe(IL.CreateFromEquipmentSlot, IL, c.worn) end
+	return loc and plain(safe(can, loc)) == true
+end
+-- `it` (as it is, or an upgraded copy) once converted
+local function converted(it, set)
+	local up = {}
+	for k, v in pairs(it) do up[k] = v end
+	up.setID, up.setProcs, up.cat = set, {}, true
+	up.base = it.base or it
+	up.held = it.up and converted(it.base, set) or nil -- (converted, without the planned crests)
+	return up
+end
+-- a planned piece without the crests it's planned to get; a conversion stays
+local function held(it) return it.cat and (it.held or it) or it.base or it end
+GA.Held = held
+
 -- a short fingerprint of what you hold, to notice when it changes
 local function crestSig()
-	if not ns.CrestCount then return "" end
-	local t = {}
+	if not ns.CrestCount then return tostring(chargesHeld()) end
+	local t = { chargesHeld() }
 	for _, tier in ipairs({ "Adventurer", "Veteran", "Champion", "Hero", "Myth" }) do t[#t + 1] = ns.CrestCount(tier) end
 	return table.concat(t, ":")
 end
@@ -854,7 +914,7 @@ function scoreSet(set)
 	local w = GA.Weights()
 	if not p then return 0 end
 	local aoe = (scoring or GA.ViewMode()) == "aoe"
-	local agi, wdps, sockets, flat, emb = 0, 0, 0, 0, 0
+	local agi, wdps, sockets, flat, emb, cats = 0, 0, 0, 0, 0, 0
 	local r = S_R
 	r.crit, r.haste, r.mastery, r.vers = other.crit or 0, other.haste or 0, other.mastery or 0, other.vers or 0
 	local sets, uniques = wipe(S_SETS), wipe(S_UNI)
@@ -878,13 +938,14 @@ function scoreSet(set)
 		flat = flat + (aoe and it.flatAoe or it.flat)
 		for _, s in ipairs(SECONDARY) do r[s] = r[s] + it.r[s] end
 		if it.emb then emb = emb + 1 end
+		if it.cat then cats = cats + 1 end
 		if it.setID and TIER_SLOT[slot] then sets[it.setID] = (sets[it.setID] or 0) + 1 end
 		if it.unique then
 			if uniques[it.name] then return -math.huge end
 			uniques[it.name] = true
 		end
 	end
-	if emb > p.maxEmbellish then return -math.huge end
+	if emb > p.maxEmbellish or cats > charges then return -math.huge end
 	local score = agi * w.agility + wdps + flat + pairBonus(set, aoe) + sockets * p.socket * p.baseDps
 	for _, s in ipairs(SECONDARY) do score = score + goalAdjust(s, effectivePoints(s, r[s]), w[s], p) end
 	for _, it in pairs(set) do
@@ -991,7 +1052,8 @@ local function minGain(p) return math.max(0.5, (p and p.baseDps or 0) * 0.0005) 
 GA.MinGain = minGain
 
 -- `locked`: slots whose worn piece couldn't be read; nothing is suggested there.
-local function solve(mode, wornSet, pool, upgraded, locked)
+-- `cats`: the pieces the Catalyst takes, converted.
+local function solve(mode, wornSet, pool, upgraded, locked, cats, set)
 	local p = GA.Profile()
 	local MIN = minGain(p)
 	scoring = mode
@@ -1015,6 +1077,12 @@ local function solve(mode, wornSet, pool, upgraded, locked)
 	for _, c in ipairs(pool) do all[#all + 1] = c end
 	for _, c in pairs(cur) do all[#all + 1] = c end
 	for _, c in ipairs(upgraded or {}) do all[#all + 1] = c end
+	-- (a set's worth while choosing: each charge has its price)
+	local function worth(of)
+		local s, n = scoreSet(setOf(of)), 0
+		for _, c in pairs(of) do if c.it.cat then n = n + 1 end end
+		return s - n * CHARGE_PRICE * p.baseDps
+	end
 	local function climb()
 		for _ = 1, 40 do
 			local gain, move = 0, nil
@@ -1023,7 +1091,7 @@ local function solve(mode, wornSet, pool, upgraded, locked)
 					if cur[slot] ~= c and not (locked and locked[slot]) and not used(cur, c.key, slot) then
 						local old = cur[slot]
 						cur[slot] = c
-						local s = scoreSet(setOf(cur))
+						local s = worth(cur)
 						cur[slot] = old
 						if s - best > gain + MIN then gain, move = s - best, { slot, c } end
 					end
@@ -1070,6 +1138,107 @@ local function solve(mode, wornSet, pool, upgraded, locked)
 		end
 	end
 	climb()
+	-- The Catalyst: which pieces to convert is one choice over all five set slots
+	-- (two conversions can be worth nothing one at a time), so every mix of the best
+	-- set, converted and other piece per slot is tried.
+	local setSlots = {}
+	for slot in pairs(TIER_SLOT) do if not (locked and locked[slot]) then setSlots[#setSlots + 1] = slot end end
+	table.sort(setSlots)
+	local function catalyst(limit)
+		local was = charges
+		charges = 99
+		local opts, total = {}, 1
+		for i, slot in ipairs(setSlots) do
+			local old = cur[slot]
+			local top = {} -- kind -> best, and best that needs no crests
+			local function look(c)
+				if c.it.slots[1] ~= slot then return end
+				local kind = c.it.cat and "cat" or c.it.setID == set and "set" or "other"
+				cur[slot] = c
+				local s = worth(cur)
+				cur[slot] = old
+				if s == -math.huge then return end
+				for _, k in ipairs({ kind, not (c.it.up and c.it.up.cost > 0) and kind .. "0" or nil }) do
+					if not top[k] or s > top[k].s then top[k] = { s = s, c = c } end
+				end
+			end
+			for _, c in ipairs(all) do look(c) end
+			for _, c in ipairs(cats) do look(c) end
+			local list, seen = {}, {}
+			local function add(c) if c and not seen[c] then seen[c] = true list[#list + 1] = c end end
+			add(old)
+			for _, k in ipairs({ "cat", "set", "other", "cat0", "set0", "other0" }) do
+				-- (the no-crest ones only while the mixes stay few)
+				if not k:find("0") or total * (#list + 1) <= 60 then add(top[k] and top[k].c) end
+			end
+			opts[i] = list
+			total = total * math.max(1, #list)
+		end
+		charges = limit
+		local start, bestMix, bestWorth = {}, nil, worth(cur)
+		for _, slot in ipairs(setSlots) do start[slot] = cur[slot] end
+		local function try(i, n)
+			local slot = setSlots[i]
+			if not slot then
+				local s = worth(cur)
+				if s > bestWorth + MIN then
+					bestMix, bestWorth = {}, s
+					for _, sl in ipairs(setSlots) do bestMix[sl] = cur[sl] end
+				end
+				return
+			end
+			if #opts[i] == 0 then return try(i + 1, n) end
+			for _, c in ipairs(opts[i]) do
+				local k = n + (c.it.cat and 1 or 0)
+				if k <= limit then cur[slot] = c try(i + 1, k) end
+			end
+			cur[slot] = start[slot]
+		end
+		try(1, 0)
+		charges = was
+		return bestMix, bestWorth
+	end
+	local cat, catNext
+	if cats and #cats > 0 then
+		local before = best
+		if charges > 0 then
+			local mix, w = catalyst(charges)
+			if mix then
+				for slot, c in pairs(mix) do cur[slot] = c end
+				best = w
+				for _, c in ipairs(cats) do all[#all + 1] = c end
+				climb() -- (the other slots may settle differently beside the set bonus)
+				best = scoreSet(setOf(cur))
+				cat = { gain = best - before, list = {} }
+				for _, slot in ipairs(setSlots) do
+					local c = cur[slot]
+					if c and c.it.cat then cat.list[#cat.list + 1] = { slot = slot, cand = c } end
+				end
+				if #cat.list == 0 then cat = nil end
+			end
+		end
+		-- what the next charge (or two) would be for
+		local _, n = scoreSet(setOf(cur))
+		if n < 4 then
+			local now, nowWorth = scoreSet(setOf(cur)), worth(cur)
+			for extra = 1, 2 do
+				local mix, w = catalyst(charges + extra)
+				if mix and w > nowWorth + MIN then
+					catNext = { extra = extra, list = {} }
+					local used = 0
+					for _, slot in ipairs(setSlots) do
+						local c = mix[slot]
+						if c and c.it.cat then
+							used = used + 1
+							catNext.list[#catNext.list + 1] = { slot = slot, cand = c, already = cur[slot] and cur[slot].it.cat and cur[slot].key == c.key or nil }
+						end
+					end
+					catNext.gain = w + used * CHARGE_PRICE * p.baseDps - now
+					break
+				end
+			end
+		end
+	end
 	-- holding a staff: nothing in the off-hand
 	if cur[16] and twoHand(cur[16].it) then cur[17] = nil end
 	-- swaps against what you wear
@@ -1099,7 +1268,7 @@ local function solve(mode, wornSet, pool, upgraded, locked)
 		if c and c.it.up then
 			local single = {}
 			for s, cc in pairs(cur) do single[s] = cc end
-			single[slot] = { it = c.it.base, key = c.key }
+			single[slot] = { it = held(c.it), key = c.key }
 			local without = scoreSet(setOf(single))
 			spend[#spend + 1] = { slot = slot, cand = c, up = c.it.up, worn = c.worn == slot,
 				gain = without == -math.huge and 0 or best - without }
@@ -1134,6 +1303,8 @@ local function solve(mode, wornSet, pool, upgraded, locked)
 	end
 	local inBest = {}
 	for _, c in pairs(cur) do inBest[c.key] = true end
+	local nextCat = {}
+	for _, e in ipairs(catNext and catNext.list or {}) do nextCat[e.cand.key] = true end
 	local label = MODE_NAME[mode]
 	local spareFloor = {} -- slot group -> the value a piece must beat to be a kept spare
 	for g, list in pairs(bySlotGroup) do
@@ -1144,6 +1315,7 @@ local function solve(mode, wornSet, pool, upgraded, locked)
 			local c = e.c
 			local it, why = c.it, nil
 			if inBest[c.key] then why = "in your " .. label .. " set"
+			elseif nextCat[c.key] then why = "worth your next Catalyst charge"
 			elseif i <= (NEED[g] or 1) then why = ("best %s spare for %s (%+.1f%% if worn)"):format(label, SLOT_NAME[g], (e.value - best) / p.baseDps * 100)
 			elseif it.track and wornTrack[g] and it.track >= wornTrack[g] then why = "same upgrade track as what you wear: other combinations may need it"
 			elseif it.setID and TIER_SLOT[g] then why = "tier piece"
@@ -1160,7 +1332,7 @@ local function solve(mode, wornSet, pool, upgraded, locked)
 	scoring = nil
 	return { mode = mode, best = cur, score = best, wornScore = wornScore, tierBest = tierBest, tierWorn = tierWorn,
 		rBest = rBest, rWorn = rWorn, swaps = swaps, spend = spend, keep = keep, at = GetTime(), profile = p,
-		spareFloor = spareFloor, wornTrack = wornTrack }
+		spareFloor = spareFloor, wornTrack = wornTrack, cat = cat, catNext = catNext, charges = charges }
 end
 
 local unreadTries, holdUntil, holding = 0, 0, false
@@ -1190,8 +1362,23 @@ local function solveAll()
 	for _, c in ipairs(pool) do upgradeVariants(upgraded, c, p) end
 	for slot, it in pairs(wornSet) do upgradeVariants(upgraded, { it = it, worn = slot, key = "w" .. slot }, p) end
 	useRealStats(upgraded, pool, wornSet)
+	-- the pieces the Catalyst takes, converted: as they are, and with your crests
+	local cats, set = {}, tierSet(pool, wornSet)
+	GA.tierSet = set
+	charges = 0
+	if db().catalyst ~= false then
+		charges = chargesHeld()
+		local ok = {}
+		local function add(c)
+			if ok[c.key] == nil then ok[c.key] = convertible(c, set) end
+			if ok[c.key] then cats[#cats + 1] = { it = converted(c.it, set), bag = c.bag, slot = c.slot, worn = c.worn, key = c.key } end
+		end
+		for _, c in ipairs(pool) do add(c) end
+		for slot, it in pairs(wornSet) do add({ it = it, worn = slot, key = "w" .. slot }) end
+		for _, c in ipairs(upgraded) do add(c) end
+	end
 	for _, mode in ipairs(MODES) do
-		res[mode] = solve(mode, wornSet, pool, upgraded, locked)
+		res[mode] = solve(mode, wornSet, pool, upgraded, locked, cats, set)
 		res[mode].locked = locked
 		res[mode].pool, res[mode].worn = pool, wornSet
 		local ok, err = pcall(finish, mode, res[mode], wornSet)
@@ -1210,7 +1397,10 @@ local function solveAll()
 	local st, aoe = res.st, res.aoe
 	for slot, c in pairs(st.best) do
 		for _, c2 in pairs(aoe.best) do
-			if c2.key == c.key then c.both = true c2.both = true end
+			if c2.key == c.key then
+				c.both = true c2.both = true
+				if c.it.cat and c2.it.cat then c.catBoth = true c2.catBoth = true end
+			end
 		end
 	end
 	results, keepAll = res, kAll
@@ -1415,7 +1605,7 @@ function GA.GainForItemMaxed(it, mode)
 	local mb = maxedBase[mode]
 	if not mb or mb.r ~= r then
 		local set = {}
-		for slot, c in pairs(r.best) do set[slot] = GA.MaxedCopy(c.it.base or c.it) end
+		for slot, c in pairs(r.best) do set[slot] = GA.MaxedCopy(held(c.it)) end
 		local was = scoring
 		scoring = mode
 		local sc = scoreSet(set)
@@ -1440,7 +1630,7 @@ function GA.CraftBase(mode, maxed)
 	local r = results[mode]
 	if not r then return nil end
 	local set = {}
-	for slot, c in pairs(r.best) do set[slot] = maxed and GA.MaxedCopy(c.it.base or c.it) or c.it end
+	for slot, c in pairs(r.best) do set[slot] = maxed and GA.MaxedCopy(held(c.it)) or c.it end
 	return set, (GA.ScoreIn(mode, set)), r.locked or {}
 end
 function GA.ScoreIn(mode, set)
@@ -1557,7 +1747,7 @@ function GA.SlotOptions(group, mode)
 		if (GROUP_OF[it.slots[1]] or it.slots[1]) ~= group then return end
 		seen[it.link] = true
 		local inBest
-		for s, c in pairs(r.best) do if c.it == it then inBest = s end end
+		for s, c in pairs(r.best) do if c.it == it or c.it.base == it then inBest = s end end
 		local gain, slot = 0, inBest
 		if not inBest then gain, slot = gainOf(it, mode) end
 		if slot then list[#list + 1] = { it = it, gain = gain or 0, slot = slot, inBest = inBest, where = where } end
@@ -1591,7 +1781,7 @@ function GA.UpgradeOptions(mode)
 			local s = scoreSet(set)
 			scoring = was
 			out[#out + 1] = { it = it, slot = slot, gain = s - r.score, pct = (s - r.score) / p.baseDps * 100,
-				steps = it.upMax - it.upCur, track = it.trackName }
+				steps = it.upMax - it.upCur, track = it.trackName, cost = (crestCost(it, 1, p)) }
 		end
 	end
 	table.sort(out, function(a, b) return a.gain > b.gain end)
