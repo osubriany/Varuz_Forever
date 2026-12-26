@@ -952,11 +952,29 @@ end
 local function srcName(src)
 	return src.boss and (src.boss .. GREY .. "  " .. src.job.name .. "|r") or src.job.name
 end
+-- the drops and places on view: as they drop, or as Voidcore rolls
+local function lootView()
+	local L = GA.Loot
+	if L.Settings().core then return L.coreItems, L.coreSources, true end
+	return L.items, L.sources, false
+end
+-- "Myth 1/6 (ilvl 318)" for a Voidcore roll there
+local function rollText(job, enc)
+	local text, ilvl = GA.Loot.CoreReward(job, enc)
+	return text and ("%s (ilvl %d)"):format(text, ilvl) or "?"
+end
+-- places by what one roll is worth on average, best first
+local function rollRanking(mode)
+	local list = {}
+	for _, src in ipairs(GA.Loot.coreSources) do if (src.avg[mode] or 0) > 0 then list[#list + 1] = src end end
+	table.sort(list, function(a, b) return a.avg[mode] > b.avg[mode] end)
+	return list
+end
 -- the best dungeon and raid boss to farm, for the verdict
 local function lootBest(mode)
 	local L = GA.Loot
 	local bestD, bestR
-	for _, src in ipairs(L.sources) do
+	for _, src in ipairs(select(2, lootView())) do
 		local a = src.avg[mode] or 0
 		if src.job.kind == "dungeon" then
 			if a > 0 and (not bestD or a > bestD.avg[mode]) then bestD = src end
@@ -1026,7 +1044,32 @@ local function lootRows(r, mode, p, out)
 		{ text = "By source", value = "source", tip = "Each dungeon and raid boss, ranked by what one of its drops is worth to you on average." },
 		{ text = "Every boss", value = "boss", tip = "Every dungeon and raid, boss by boss, with the upgrades each boss drops." },
 	}, label = "Show", sel = s.show, set = function(v) L.Set("show", v) end }
-	local adv = keyAdvice(s.key or -1)
+	local held = L.CoresHeld()
+	out[#out + 1] = { chips = {
+		{ text = "Off", value = false, tip = "Score normal drops." },
+		{ text = "On", value = true, tip = "Score every drop as a Nebulous Voidcore bonus roll gives it: at the Great Vault's item level for that key or difficulty, without the items your rolls already won there. Ranks where to spend one."
+			.. (held and ("\nYou have %d."):format(held) or "") },
+	}, label = "Voidcore", sel = s.core and true or false, set = function(v)
+		if v and not s.core then L.Set("show", "source") end
+		L.Set("core", v)
+	end }
+	local items, sources, core = lootView()
+	local adv = not core and keyAdvice(s.key or -1)
+	if core then
+		local bits = {}
+		if s.key >= 2 then bits[#bits + 1] = ("+%d key %s"):format(s.key, rollText({ kind = "dungeon", key = s.key })) end
+		if s.raid > 0 then bits[#bits + 1] = ("%s boss %s"):format(L.DIFF_NAME[s.raid], rollText({ kind = "raid", diff = s.raid })) end
+		adv = (held and ("You have %d Voidcore%s. "):format(held, held == 1 and "" or "s") or "")
+			.. (#bits > 0 and ("One roll gives: " .. table.concat(bits, ", ") .. ".") or "")
+			.. ((s.key == 0) and " Mythic 0 is left out: pick +2 or higher." or "")
+		local lootSpec = GetLootSpecialization and GetLootSpecialization()
+		if ns.isSecret(lootSpec) then lootSpec = nil end
+		local mine = GetSpecialization and GetSpecialization()
+		mine = mine and GetSpecializationInfo(mine)
+		if lootSpec and lootSpec ~= 0 and lootSpec ~= mine then
+			out[#out + 1] = { text = YELLOW .. "Your loot specialization is set to another spec: a roll would use that one's items. Change it before you roll.|r" }
+		end
+	end
 	if adv then out[#out + 1] = { text = GREY .. adv .. "|r" } end
 	if s.key < 0 and s.raid == 0 then
 		out[#out + 1] = { text = YELLOW .. "Pick a key level or a raid difficulty above.|r" }
@@ -1047,7 +1090,7 @@ local function lootRows(r, mode, p, out)
 		out[#out + 1] = { text = YELLOW .. job.name .. (job.problem == "none" and (" isn't in the Adventure Guide at " .. L.Level(job) .. ".|r")
 			or ": the Adventure Guide hasn't sent its loot yet. Trying again in a minute; Re-check tries now.|r") }
 	end
-	if #L.items == 0 then
+	if #items == 0 then
 		if L.state == "ready" then out[#out + 1] = { text = GREY .. "No loot for your spec found at these levels.|r" } end
 		return
 	end
@@ -1056,7 +1099,7 @@ local function lootRows(r, mode, p, out)
 	if s.show == "boss" then
 		-- 3c. every instance, boss by boss, with that boss's upgrades
 		local byJob = {}
-		for _, e in ipairs(L.items) do
+		for _, e in ipairs(items) do
 			if gainOf(e) then
 				local j = byJob[e.job] or {}
 				byJob[e.job] = j
@@ -1066,12 +1109,12 @@ local function lootRows(r, mode, p, out)
 			end
 		end
 		local jobsSeen, jobList = {}, {}
-		for _, e in ipairs(L.items) do
+		for _, e in ipairs(items) do
 			if not jobsSeen[e.job] then jobsSeen[e.job] = true jobList[#jobList + 1] = e.job end
 		end
 		-- dungeons by their chance of an upgrade (then average gain), raids after in order
 		local dsrc = {}
-		for _, src in ipairs(L.sources) do if src.job.kind == "dungeon" then dsrc[src.job] = src end end
+		for _, src in ipairs(sources) do if src.job.kind == "dungeon" then dsrc[src.job] = src end end
 		local pos = {}
 		for i, job in ipairs(jobList) do pos[job] = i end
 		table.sort(jobList, function(a, b)
@@ -1098,7 +1141,7 @@ local function lootRows(r, mode, p, out)
 				local all = {}
 				for _, list in pairs(j) do for _, e in ipairs(list) do all[#all + 1] = e end end
 				j = { [0] = all }
-				order[1] = { enc = 0, name = "End-of-run chest" }
+				order[1] = { enc = 0, name = core and "Voidcore roll" or "End-of-run chest" }
 			end
 			for _, b in ipairs(job.kind == "dungeon" and {} or job.bosses or {}) do order[#order + 1] = { enc = b.enc, name = b.name or L.BossName(b.enc) or "Boss" } end
 			local known = {}
@@ -1120,7 +1163,8 @@ local function lootRows(r, mode, p, out)
 					sub = #good > 0 and (GREEN .. #good .. " upgrade" .. (#good == 1 and "" or "s") .. "|r" .. GREY .. (" of %d drops|r"):format(#list))
 						or (GREY .. (#list > 0 and ("%d drops, none an upgrade"):format(#list) or "nothing for your spec") .. "|r"),
 					gain = #good > 0 and gainOf(good[1]) or nil, dim = #good == 0,
-					tip = job.kind == "dungeon" and "Each key you finish gives loot from the dungeon's whole table, whichever bosses you kill. The gain on the right is its best drop."
+					tip = core and ("A roll here gives one of these at " .. rollText(job, src.enc) .. ". The gain on the right is the best of them.")
+						or job.kind == "dungeon" and "Each key you finish gives loot from the dungeon's whole table, whichever bosses you kill. The gain on the right is its best drop."
 						or "The gain on the right is this boss's best drop.", tipTitle = b.name,
 					act = { label = "Guide", tip = "Open " .. (job.kind == "dungeon" and job.name or b.name) .. " in the Adventure Guide." .. guideNote(job), fn = function() L.OpenGuide(job, src.enc) end },
 				}
@@ -1136,12 +1180,32 @@ local function lootRows(r, mode, p, out)
 				end
 			end
 		end
+	elseif s.show == "source" and core then
+		-- 3b, Voidcore: dungeons and bosses in one list, by what a roll is worth
+		local list = rollRanking(mode)
+		out[#out + 1] = { gap = 4 }
+		out[#out + 1] = { header = "Best places to use a Voidcore", right = GREY .. "avg a roll|r" }
+		if #list == 0 then out[#out + 1] = { text = GREEN .. "Nothing a roll can give beats your " .. GA.MODE_NAME[mode] .. " set at these levels. Save them.|r" } end
+		for i, src in ipairs(list) do
+			local up, best = src.up[mode] or 0, src.best[mode]
+			local bg = best and best.gain[mode].pct or 0
+			local sub = GREY .. L.Level(src.job) .. "  ·  " .. rollText(src.job, src.enc) .. "|r"
+				.. (src.won > 0 and (GREY .. ("  ·  %d already won|r"):format(src.won)) or "")
+				.. "\n" .. (up > 0 and GREEN or GREY) .. ("%d of %d an upgrade (%d%%)|r"):format(up, src.n, up / math.max(1, src.n) * 100 + 0.5)
+			if best and bg > minPct then sub = sub .. GREY .. "  ·  best:|r " .. best.link .. " " .. GREEN .. ("%+.1f%%|r"):format(bg) end
+			out[#out + 1] = {
+				icon = sourceIcon(src), title = (i <= 3 and (YELLOW .. i .. ".|r ") or (GREY .. i .. ".|r ")) .. srcName(src), sub = sub, gain = src.avg[mode], dim = up == 0,
+				tip = "The average is over every item a roll here can still give your spec (one that's no better counts as 0). Few items left and big upgrades make a good roll.",
+				tipTitle = src.boss or src.job.name,
+				act = { label = "Guide", tip = "Open it in the Adventure Guide." .. guideNote(src.job), fn = function() L.OpenGuide(src.job, src.enc) end },
+			}
+		end
 	elseif s.show == "source" then
 		-- 3b. each dungeon and boss
 		local groups = { { kind = "dungeon", title = "Mythic+ dungeons" }, { kind = "raid", title = "Raid bosses" } }
 		for _, g in ipairs(groups) do
 			local list = {}
-			for _, src in ipairs(L.sources) do if src.job.kind == g.kind then list[#list + 1] = src end end
+			for _, src in ipairs(sources) do if src.job.kind == g.kind then list[#list + 1] = src end end
 			if g.kind == "dungeon" then
 				table.sort(list, function(a, b) return dungeonFirst(a, b, mode) end)
 			else
@@ -1168,7 +1232,7 @@ local function lootRows(r, mode, p, out)
 	else
 		-- 3a. the best single drops
 		local list = {}
-		for _, e in ipairs(L.items) do if gainOf(e) then list[#list + 1] = e end end
+		for _, e in ipairs(items) do if gainOf(e) then list[#list + 1] = e end end
 		table.sort(list, function(a, b) return gainOf(a) > gainOf(b) end)
 		local ups = 0
 		for _, e in ipairs(list) do if gainOf(e) > minPct then ups = ups + 1 end end
@@ -1196,6 +1260,10 @@ local function lootRows(r, mode, p, out)
 		end
 	end
 	out[#out + 1] = { gap = 4 }
+	if core then
+		out[#out + 1] = { text = GREY .. "Gains are for one roll against your " .. GA.MODE_NAME[mode] .. " set. Every item left is taken as equally likely. Tier tokens are left out: it isn't known if a roll can give them. Items won with GearAdvisor or the SimulationCraft addon running are taken off the list.|r" }
+		return
+	end
 	out[#out + 1] = { text = GREY .. "Gains are for one drop against your " .. GA.MODE_NAME[mode] .. " set. A dungeon's end-of-run loot comes from its whole table; raid loot is per boss. Tier tokens are scored as your tier piece, set bonus included.|r" }
 end
 
@@ -1204,9 +1272,10 @@ local function lootVerdict(mode, p)
 	local L = GA.Loot
 	local s = L.Settings()
 	local bestD, bestR = lootBest(mode)
+	local items, _, core = lootView()
 	equipB.fn = nil
 	equipB:Show()
-	if #L.items == 0 or not (bestD or bestR) then
+	if #items == 0 or not (bestD or bestR) then
 		if L.state ~= "ready" then
 			verdict:SetText(L.state == "wait" and "Waiting to finish..." or "Reading the loot list...")
 			verdictSub:SetText(GREY .. "this season's loot for your spec|r")
@@ -1222,8 +1291,12 @@ local function lootVerdict(mode, p)
 	local main, other = bestD, bestR
 	if bestR and (not bestD or bestR.avg[mode] > bestD.avg[mode]) then main, other = bestR, bestD end
 	local function name(src) return src.boss and (src.boss .. " (" .. L.Level(src.job) .. ")") or (src.job.name .. " " .. L.Level(src.job)) end
-	verdict:SetText(("%sFarm|r %s"):format(GREEN, name(main)))
-	local sub = { ("%s%+.1f%%|r a drop, %d upgrade%s"):format(GREEN, main.avg[mode], main.up[mode] or 0, (main.up[mode] or 0) == 1 and "" or "s") }
+	if core then -- the two best places, whichever kind
+		local list = rollRanking(mode)
+		main, other = list[1], list[2]
+	end
+	verdict:SetText(("%s%s|r %s"):format(GREEN, core and "Voidcore:" or "Farm", name(main)))
+	local sub = { ("%s%+.1f%%|r a " .. (core and "roll" or "drop") .. ", %d upgrade%s"):format(GREEN, main.avg[mode], main.up[mode] or 0, (main.up[mode] or 0) == 1 and "" or "s") }
 	if other then sub[#sub + 1] = ("then %s %s%+.1f%%|r"):format(name(other), GREEN, other.avg[mode]) end
 	if L.state ~= "ready" then sub[#sub + 1] = YELLOW .. "updating...|r" end
 	verdictSub:SetText(GREY .. table.concat(sub, "  |  ") .. "|r")
@@ -1242,7 +1315,7 @@ function win:Refresh()
 	if not p then
 		specText:SetText("")
 		verdict:SetText("No profile for your spec yet")
-		verdictSub:SetText("Beast Mastery Hunter, Frost Mage, Havoc Demon Hunter, Holy Priest and all three Warrior specs have one.")
+		verdictSub:SetText("Beast Mastery Hunter, Frost Mage, Havoc Demon Hunter, Holy Priest, all three Warrior specs, and Retribution and Protection Paladin have one.")
 		equipB:Hide()
 		showRows({})
 		return

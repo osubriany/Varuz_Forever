@@ -11,6 +11,10 @@
 --   * Tier tokens are scored as your class's tier piece for that slot (the
 --     Curio as its best slot), with the set bonus.
 --   * "Fully upgraded" scores every drop at the top of its upgrade track.
+--   * Voidcore: every drop is also scored as a Nebulous Voidcore bonus roll gives
+--     it (Great Vault item level), without what your rolls already won there, so
+--     dungeons and bosses can be ranked by where to spend one. Kept apart
+--     (L.coreItems, L.coreSources): the group finder ranks by L.sources.
 --   * The Guide is only read while its window is closed, a few items a
 --     frame, out of combat; its own settings are put back afterwards.
 local ADDON, ns = ...
@@ -61,7 +65,7 @@ local DIFF_DUNGEON = 23
 
 ---------------------------------------------------------------------------
 -- Settings: GA.DB().loot = { key = -1|0|2..10, raid = 0|17|14|15|16,
---   upgraded = bool, show = "picks"|"source" }
+--   upgraded = bool, core = bool, show = "picks"|"source" }
 ---------------------------------------------------------------------------
 local function bestKeyDone()
 	local runs = C_MythicPlus and C_MythicPlus.GetRunHistory and safe(C_MythicPlus.GetRunHistory, true, true)
@@ -97,6 +101,7 @@ function L.Set(k, v)
 		-- the old numbers are for the old choice: drop them so the window says
 		-- "Reading..." until the new ones are in, instead of showing stale gains
 		L.items, L.sources = {}, {}
+		L.coreItems, L.coreSources = {}, {}
 		-- a new key level or difficulty is other loot; Fully upgraded only scores again
 		L.Request(k == "key" or k == "raid")
 	end
@@ -109,6 +114,7 @@ L.KeyStep = keyStep
 ---------------------------------------------------------------------------
 L.state = "idle" -- idle / wait (Guide open or combat) / reading / scoring / ready / noprofile
 L.items, L.sources = {}, {}
+L.coreItems, L.coreSources = {}, {} -- the same, as Voidcore rolls
 local jobs = {}       -- what to read, built from the settings
 local raw = {}        -- job -> { {link, itemID, enc, token} ... }
 local readSig, scoreSig
@@ -356,7 +362,7 @@ local function startRead()
 	scoreSig = nil
 	lastRead = GetTime()
 	if #jobs == 0 then
-		wipe(L.items) wipe(L.sources)
+		wipe(L.items) wipe(L.sources) wipe(L.coreItems) wipe(L.coreSources)
 		L.state = "ready"
 		if GA.OnLootReady then pcall(GA.OnLootReady) end
 		return
@@ -555,6 +561,131 @@ end
 L.AtKey = atKeyLevel
 
 ---------------------------------------------------------------------------
+-- Nebulous Voidcores (bonus rolls). A roll gives one item for your loot spec from
+-- that boss, or from the dungeon's whole table, at the Great Vault's item level
+-- for it, and never one your rolls already won at that difficulty (once all are
+-- won it starts over). Checked against the rolls the SimulationCraft addon had
+-- recorded, December 2026: a +9 gave Hero 4/6, Heroic bosses Myth 1/6.
+-- Not known: whether tier tokens can come from a roll. They're left out.
+---------------------------------------------------------------------------
+L.CORE_CURRENCY = 3418
+L.RAID_ROLL = { -- difficulty -> track, item level
+	[17] = { "Champion 1/6", 292 }, [14] = { "Hero 1/6", 305 }, [15] = { "Myth 1/6", 318 }, [16] = { "Myth 6/6", 334 },
+}
+local LATE_ROLL = { "Myth 9/6", 344 } -- Mythic Coiled Altar and Ula'tek
+local LATE_BOSSES = { [1320] = 2 } -- instance -> how many of its last bosses
+
+-- what a roll gives there: "Myth 1/6", 318 (nil: no roll, or not known)
+function L.CoreReward(job, enc)
+	if job.kind == "dungeon" then
+		local rw = L.KEY_REWARD[job.key or 0]
+		return rw and rw.vaultIlvl and rw.vault or nil, rw and rw.vaultIlvl
+	end
+	local diff = job.gotDiff or job.diff
+	local rw = L.RAID_ROLL[diff]
+	local late = diff == 16 and LATE_BOSSES[job.ej]
+	if late and enc then
+		local n = #(job.bosses or {})
+		for i, b in ipairs(job.bosses or {}) do if b.enc == enc and i > n - late then rw = LATE_ROLL end end
+	end
+	if rw then return rw[1], rw[2] end
+end
+function L.CoresHeld()
+	local info = C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo and safe(C_CurrencyInfo.GetCurrencyInfo, L.CORE_CURRENCY)
+	return type(info) == "table" and plain(info.quantity) or nil
+end
+
+-- What your rolls have won this season: from our own log, and the SimulationCraft
+-- addon's (it logs them too). Kept as "pool:itemID"; a pool is a raid difficulty
+-- or a dungeon's reward track.
+local function season()
+	local s = C_SeasonInfo and C_SeasonInfo.GetCurrentDisplaySeasonID and plain(safe(C_SeasonInfo.GetCurrentDisplaySeasonID))
+	if type(s) == "number" and s > 0 then return s end
+	return C_MythicPlus and C_MythicPlus.GetCurrentSeason and plain(safe(C_MythicPlus.GetCurrentSeason)) or 0
+end
+local function charKey()
+	return tostring(plain(UnitName("player"))) .. " - " .. tostring(GetRealmName and plain(GetRealmName()))
+end
+local CONTEXT_DIFF = { [4] = 17, [3] = 14, [5] = 15, [6] = 16, [95] = 15 } -- (95: a Heroic roll's item)
+local raidItem
+local function isRaidItem(id)
+	if not raidItem then
+		raidItem = {}
+		for _, d in pairs(GA.LootData or {}) do
+			for _, b in ipairs(d.bosses or {}) do for _, i in ipairs(b.items) do raidItem[i] = true end end
+		end
+	end
+	return raidItem[id]
+end
+local function keyPool(key)
+	local rw = L.KEY_REWARD[keyStep(key or 0)]
+	return rw and rw.vaultIlvl and rw.vault:match("^%a+") or nil
+end
+local function poolOf(job)
+	if job.kind == "dungeon" then return keyPool(job.key) end
+	return "raid" .. tostring(job.gotDiff or job.diff)
+end
+local function wonItems()
+	local won, now = {}, season()
+	local function add(list)
+		for _, r in ipairs(type(list) == "table" and list or {}) do
+			if type(r) == "table" and r.season == now and r.itemId then
+				local pool
+				if isRaidItem(r.itemId) then
+					local diff = r.diff or CONTEXT_DIFF[r.context or 0]
+					pool = diff and ("raid" .. diff)
+				else pool = keyPool(tonumber(r.keyLevel)) end
+				if pool then won[pool .. ":" .. r.itemId] = true end
+			end
+		end
+	end
+	local log = GA.DB().coreRolls
+	add(log and log[charKey()])
+	local simc = type(SimulationCraftDB) == "table" and SimulationCraftDB.char
+	add(type(simc) == "table" and type(simc[charKey()]) == "table" and simc[charKey()].bonusRolls)
+	return won
+end
+
+-- log your own rolls: where the offer came up, then what it gave
+local pendingRoll
+local rollf = CreateFrame("Frame")
+for _, e in ipairs({ "SPELL_CONFIRMATION_PROMPT", "BONUS_ROLL_RESULT" }) do pcall(rollf.RegisterEvent, rollf, e) end
+rollf:SetScript("OnEvent", function(_, event, a, b)
+	if event == "SPELL_CONFIRMATION_PROMPT" then
+		for _, e in ipairs(GetSpellConfirmationPromptsInfo and safe(GetSpellConfirmationPromptsInfo) or {}) do
+			if plain(e.spellID) == plain(a) and plain(e.currencyID) == L.CORE_CURRENCY then
+				local _, kind, diff = GetInstanceInfo()
+				pendingRoll = { keyLevel = plain(e.treasureContextLevel), context = plain(e.itemContext), diff = kind == "raid" and plain(diff) or nil }
+			end
+		end
+		return
+	end
+	local id = plain(a) == "item" and type(plain(b)) == "string" and tonumber(b:match("item:(%d+)"))
+	if not (id and pendingRoll) then return end
+	local d = GA.DB()
+	d.coreRolls = d.coreRolls or {}
+	local list = d.coreRolls[charKey()] or {}
+	d.coreRolls[charKey()] = list
+	pendingRoll.season, pendingRoll.itemId = season(), id
+	list[#list + 1] = pendingRoll
+	pendingRoll = nil
+	scoreSig = nil -- (that item is out of the pool: score again)
+	if GA.OnLootReady then pcall(GA.OnLootReady) end
+end)
+
+-- a drop as a roll there would give it
+local function atRoll(it, job, enc)
+	local text, ilvl = L.CoreReward(job, enc)
+	if not text then return nil end
+	local tr, a, b = text:match("^(%a+) (%d+)/(%d+)")
+	local up = GA.GrownCopy(it, ilvl - (it.ilvl or ilvl))
+	up.ilvl = ilvl
+	up.trackName, up.track = tr, RANK[tr]
+	up.upCur, up.upMax = tonumber(a), tonumber(b)
+	return up
+end
+
+---------------------------------------------------------------------------
 -- Scoring: a few ms a frame
 ---------------------------------------------------------------------------
 scoreFrame = CreateFrame("Frame")
@@ -565,12 +696,13 @@ local function yieldIfLong()
 	if debugprofilestop() - sliceStart > SLICE_MS then coroutine.yield() end
 end
 
-local function scoreAll()
+local function scorePass(core)
 	local p = GA.Profile()
 	local s = L.Settings()
 	local items, sources = {}, {}
 	local setID = tierSetID()
 	local minGain = GA.MinGain(p)
+	local won = core and wonItems()
 	-- what each set already has, by item: a drop of the same item only counts
 	-- when it ends up higher than yours (both upgraded, when scoring upgraded)
 	local mine = {}
@@ -584,6 +716,8 @@ local function scoreAll()
 	end
 	for _, job in ipairs(jobs) do
 		local list = raw[job] or {}
+		local pool = core and poolOf(job)
+		if core and not (pool and L.CoreReward(job)) then list = {} end -- (no rolls there)
 		-- read every equippable drop first, so tokens can borrow a track
 		for _, e in ipairs(list) do
 			e.it = GA.ReadItem(e.link)
@@ -591,9 +725,25 @@ local function scoreAll()
 		end
 		local midIlvl, like = jobTrack(list)
 		local bySource = {}
+		-- how many of each place's items your rolls have won: all of them, and it starts over
+		local all, gone = {}, {}
+		if core then
+			for _, e in ipairs(list) do
+				if e.it and e.it.usable and not e.token then
+					local k = job.kind == "raid" and e.enc or 0
+					all[k] = (all[k] or 0) + 1
+					if won[pool .. ":" .. e.itemID] then gone[k] = (gone[k] or 0) + 1 end
+				end
+			end
+		end
 		for _, e in ipairs(list) do
+			local place = job.kind == "raid" and e.enc or 0
+			local out = core and (gone[place] or 0) < (all[place] or 0) and won[pool .. ":" .. e.itemID]
 			local cands = {}
-			if e.it and e.it.usable then
+			if out then -- (won before: can't come again)
+			elseif core then
+				if e.it and e.it.usable and not e.token then cands[1] = atRoll(e.it, job, e.enc) end
+			elseif e.it and e.it.usable then
 				cands[1] = job.kind == "dungeon" and atKeyLevel(e.it, job.key) or e.it
 			elseif e.token and setID then
 				local tokIlvl = plain(C_Item.GetDetailedItemLevelInfo(e.link))
@@ -625,13 +775,15 @@ local function scoreAll()
 						if mode == GA.ViewMode() then entry.it = bestIt end
 					end
 				end
-				if next(entry.gain) then
-					items[#items + 1] = entry
+				-- (a roll can also give what you already have as good: that counts as nothing)
+				if core or next(entry.gain) then
+					if next(entry.gain) then items[#items + 1] = entry end
 					-- dungeons drop from one shared table at the end; raids per boss
 					local key = job.kind == "raid" and e.enc or 0
 					local src = bySource[key]
 					if not src then
-						src = { job = job, enc = job.kind == "raid" and e.enc or nil, n = 0, up = {}, sum = {}, best = {} }
+						src = { job = job, enc = job.kind == "raid" and e.enc or nil, n = 0, up = {}, sum = {}, best = {}, won = gone[place] or 0 }
+						if src.won >= (all[place] or 0) then src.won = 0 end
 						bySource[key] = src
 						sources[#sources + 1] = src
 					end
@@ -666,7 +818,13 @@ local function scoreAll()
 			if not b.name then b.name = L.BossName(b.enc) end
 		end
 	end
-	L.items, L.sources = items, sources
+	return items, sources
+end
+local function scoreAll()
+	local items, sources = scorePass(false)
+	local coreItems, coreSources = {}, {}
+	if L.Settings().core then coreItems, coreSources = scorePass(true) end
+	L.items, L.sources, L.coreItems, L.coreSources = items, sources, coreItems, coreSources
 end
 
 scoreFrame:SetScript("OnUpdate", function(self)
@@ -699,7 +857,7 @@ function startScore()
 		C_Timer.After(1, function() if L.state == "scoring" and not scorer then startScore() end end)
 		return
 	end
-	scoreSig = { all = all, upgraded = L.Settings().upgraded and true or false, view = GA.ViewMode() }
+	scoreSig = { all = all, upgraded = L.Settings().upgraded and true or false, core = L.Settings().core and true or false, view = GA.ViewMode() }
 	L.state = "scoring"
 	L.scoreErr = nil
 	scorer = coroutine.create(scoreAll)
@@ -746,7 +904,7 @@ function L.Request(force)
 	end
 	local _, all = GA.Result()
 	local s = L.Settings()
-	if not scoreSig or scoreSig.all ~= all or scoreSig.upgraded ~= (s.upgraded and true or false) or scoreSig.view ~= GA.ViewMode() then
+	if not scoreSig or scoreSig.all ~= all or scoreSig.upgraded ~= (s.upgraded and true or false) or scoreSig.core ~= (s.core and true or false) or scoreSig.view ~= GA.ViewMode() then
 		if all and next(all) then startScore() end
 	end
 end

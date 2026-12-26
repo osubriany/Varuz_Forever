@@ -18,6 +18,14 @@
 	<Binding name="CLICK VaruzForeverQuestMobTarget:LeftButton" category="Varuz Forever">
 		-- Targets the nearest quest mob or rare (QuestMobKey.lua).
 	</Binding>
+	<Binding name="CLICK VaruzForeverMarkNow:LeftButton" category="Varuz Forever">
+		-- Skull / cross on the enemy under the mouse (TankRoute\Marks.lua).
+	</Binding>
+	<Binding name="CLICK VaruzForeverMarkNext:LeftButton" category="Varuz Forever">
+		-- Square / moon on the enemy under the mouse (TankRoute\Marks.lua).
+	</Binding>
+	<Binding name="VARUZ_ROUTE_NEXT" category="Varuz Forever">VaruzForever_RouteStep(1)</Binding>
+	<Binding name="VARUZ_ROUTE_BACK" category="Varuz Forever">VaruzForever_RouteStep(-1)</Binding>
 	<Binding name="VACHIEVE_TOGGLE" header="VACHIEVE" category="Varuz Forever">VAchieve.UI:Toggle()</Binding>
 	<Binding name="VACHIEVE_DONE" category="Varuz Forever">local t = VAchieve:Current() if t then VAchieve:MarkDone(t) end</Binding>
 	<Binding name="VACHIEVE_SKIP" category="Varuz Forever">local t = VAchieve:Current() if t then VAchieve:Skip(t) end</Binding>

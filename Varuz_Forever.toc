@@ -36,6 +36,24 @@ Reminders.lua
 FightTips.lua
 FightReport.lua
 PullTimer.lua
+RouteRecorder.lua
+
+# Tank route. This season's dungeons come straight from the installed Mythic Dungeon Tools (missing without it: harmless).
+TankRoute\Before.lua
+..\MythicDungeonTools\Midnight\MurderRow.lua
+..\MythicDungeonTools\Midnight\DenOfNalorakk.lua
+..\MythicDungeonTools\Midnight\TheBlindingVale.lua
+..\MythicDungeonTools\Midnight\VoidscarArena.lua
+..\MythicDungeonTools\Midnight\AltarOfFangs.lua
+..\MythicDungeonTools\Midnight\RubyLifePools.lua
+..\MythicDungeonTools\Midnight\TempleOfSethraliss.lua
+..\MythicDungeonTools\Midnight\KingsRest.lua
+TankRoute\Data.lua
+TankRoute\Starter.lua
+TankRoute\Progress.lua
+TankRoute\Window.lua
+TankRoute\Marks.lua
+
 RezList.lua
 SmallHelpers.lua
 Mounts.lua

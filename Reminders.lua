@@ -13,6 +13,15 @@
 --            Light's Potential and it is off cooldown. Auras are secret in
 --            combat, so a Bloodlust cast in the group (and your own potion
 --            drink) is remembered and used while they are.
+--   aura     You're a paladin and none of your auras is on. Read from the aura
+--            (stance) bar: only your own count, and it works in combat, when
+--            buffs are secret.
+--
+--   pet      Hunter: no pet out, or it is dead.
+--   stance   Warrior: Defensive Stance as Arms or Fury, not in it as
+--            Protection, or no stance at all.
+--   shout    Warrior: you or someone near you lacks Battle Shout (only while
+--            buffs can be read: not in combat or during a key).
 --
 -- 12.x secrets: in an encounter the timeline's icon flags and your debuffs'
 -- dispel types can be secret. Those never become Lua values here; they go
@@ -37,6 +46,7 @@ local SOTF, TURTLE, FEIGN = 264735, 186265, 5384
 local POTIONS = { 241309, 241308, 245898, 245897 } -- Light's Potential (both qualities), then Fleeting
 local POTION_BUFF = 1236616
 local LUST = { 2825, 32182, 80353, 264667, 390386, 466904, 230935, 256740, 309658, 381301, 444257 }
+local PALADIN_AURAS = { 465, 317920, 32223 } -- Devotion, Concentration, Crusader
 local POISON, DISEASE = 4, 3 -- dispel type ids (the x of GetAuraDispelTypeColor's curve)
 
 local function on(key) return ns.F(key) end
@@ -212,7 +222,7 @@ local function makeLayer(f)
 	return l
 end
 
-local slots, order = {}, { "deadly", "brez", "feign", "potion" }
+local slots, order = {}, { "deadly", "brez", "aura", "pet", "stance", "shout", "feign", "potion" }
 local function makeSlot(key, edge, pool)
 	local f = CreateFrame("Frame", nil, anchor)
 	f:SetSize(SIZE, SIZE)
@@ -227,6 +237,7 @@ end
 makeSlot("deadly", { 0.95, 0.15, 0.1 })
 makeSlot("feign", { 0.35, 0.85, 0.3 }, FEIGN_POOL)
 makeSlot("potion", { 1, 0.8, 0.2 })
+for _, key in ipairs({ "aura", "pet", "stance", "shout" }) do makeSlot(key, { 0.95, 0.15, 0.1 }, 1) end
 
 local shown = {}
 local function layout()
@@ -421,6 +432,45 @@ local function readPotion()
 end
 
 ---------------------------------------------------------------------------
+-- Paladin with no aura on
+---------------------------------------------------------------------------
+local noAuraSince
+-- true: none is on; false: one is, or the game won't say
+local function auraMissing()
+	local n = GetNumShapeshiftForms and plain(safe(GetNumShapeshiftForms)) or 0
+	for i = 1, n do
+		local ok, _, active = pcall(GetShapeshiftFormInfo, i)
+		if not ok or isSecret(active) or active then return false end
+	end
+	local learned = false
+	for _, id in ipairs(PALADIN_AURAS) do if known(id) then learned = true break end end
+	if not learned then return false end
+	if aurasHidden() then return n > 0 end
+	-- buffs can be read: your own aura among them settles it
+	for _, id in ipairs(PALADIN_AURAS) do
+		local a = C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID and safe(C_UnitAuras.GetPlayerAuraBySpellID, id)
+		if isSecret(a) then return false end
+		if a then
+			local mine = a.isFromPlayerOrPlayerPet
+			if isSecret(mine) or mine ~= false then return false end
+		end
+	end
+	return true
+end
+local function readAura()
+	local _, class = UnitClass("player")
+	if class ~= "PALADIN" or not on("auraReminder") or UnitIsDeadOrGhost("player")
+		or (UnitOnTaxi and UnitOnTaxi("player")) or not auraMissing() then
+		noAuraSince = nil
+		return nil
+	end
+	-- (a moment's grace: changing auras, loading in)
+	noAuraSince = noAuraSince or GetTime()
+	if GetTime() - noAuraSince < 1 then return nil end
+	return { { ns.spellTexture(PALADIN_AURAS[1], 135893), "No aura", 1 } }
+end
+
+---------------------------------------------------------------------------
 -- Battle rez: someone in the group is dead and a battle rezzer is alive
 ---------------------------------------------------------------------------
 local REBIRTH = 20484 -- its charges are the shared pool in raids, M+ and encounters
@@ -602,6 +652,112 @@ local function showBrez(s)
 end
 
 ---------------------------------------------------------------------------
+-- Hunter pet, warrior stance, Battle Shout
+---------------------------------------------------------------------------
+local CALL_PET, REVIVE_PET, UNBREAKABLE_BOND = 883, 982, 1223323
+local BATTLE_STANCE, BERSERKER_STANCE, DEFENSIVE_STANCE = 386164, 386196, 386208
+local BATTLE_SHOUT = 6673
+
+local function isClass(want)
+	local _, class = UnitClass("player")
+	return class == want
+end
+local function specID()
+	local s = GetSpecialization and plain(safe(GetSpecialization))
+	return s and GetSpecializationInfo and plain((safe(GetSpecializationInfo, s))) or nil
+end
+local function away() -- can't act on a reminder now
+	return UnitIsDeadOrGhost("player") or (UnitOnTaxi and UnitOnTaxi("player"))
+		or (UnitInVehicle and plain(UnitInVehicle("player"))) or false
+end
+-- The same thing wrong for `secs` in a row: then it's worth an icon.
+local wrongKind, wrongSince = {}, {}
+local function lasting(key, kind, secs)
+	if wrongKind[key] ~= kind then wrongKind[key], wrongSince[key] = kind, GetTime() end
+	return kind and GetTime() - wrongSince[key] >= secs or false
+end
+
+local function petProblem()
+	if not isClass("HUNTER") or not on("petReminder") or away() or IsMounted() or not known(CALL_PET) then return nil end
+	if specID() == 254 and not known(UNBREAKABLE_BOND) then return nil end -- Marksmanship fights alone
+	local there = UnitExists("pet")
+	if isSecret(there) then return nil end
+	if not there then return "none" end
+	return plain(UnitIsDead("pet")) and "dead" or nil
+end
+local function readPet()
+	local kind = petProblem()
+	-- (a pet takes a moment to come back after a mount or a loading screen)
+	if not lasting("pet", kind, kind == "dead" and 0.5 or 3) then return nil end
+	if kind == "dead" then return { { ns.spellTexture(REVIVE_PET, 132163), "Pet is dead", 1 } } end
+	return { { ns.spellTexture(CALL_PET, 132161), "No pet", 1 } }
+end
+
+-- the stance to switch to and what to say, or nil
+local function stanceProblem()
+	if not isClass("WARRIOR") or not on("stanceReminder") or away() then return nil end
+	local spec = specID()
+	local want = spec == 73 and DEFENSIVE_STANCE or spec == 72 and BERSERKER_STANCE or spec == 71 and BATTLE_STANCE
+	if not want or not known(want) then return nil end
+	local current
+	for i = 1, GetNumShapeshiftForms and plain(safe(GetNumShapeshiftForms)) or 0 do
+		local ok, _, active, _, id = pcall(GetShapeshiftFormInfo, i)
+		if not ok or isSecret(active) or isSecret(id) then return nil end
+		if active then
+			if not id then return nil end
+			current = id
+		end
+	end
+	if not current then return want, "No stance" end
+	if spec == 73 then
+		if current ~= DEFENSIVE_STANCE then return want, "Not in Defensive Stance" end
+	elseif current == DEFENSIVE_STANCE then return want, "In Defensive Stance" end
+end
+local function readStance()
+	local want, text = stanceProblem()
+	local wait = text == "In Defensive Stance" and InCombatLockdown() and 10 or 1
+	if not lasting("stance", text, wait) then return nil end
+	return { { ns.spellTexture(want, 132349), text, 1 } }
+end
+
+-- true / false, or nil when the game won't say
+local function unitHasShout(u)
+	local get = C_UnitAuras and C_UnitAuras.GetUnitAuraBySpellID
+	if u == "player" or not get then
+		if u ~= "player" then return nil end
+		return buffState(BATTLE_SHOUT)
+	end
+	local ok, a = pcall(get, u, BATTLE_SHOUT)
+	if not ok or isSecret(a) then return nil end
+	return a ~= nil
+end
+local function shoutProblem()
+	if not isClass("WARRIOR") or not on("shoutReminder") or away() or IsMounted() or aurasHidden() or not known(BATTLE_SHOUT) then return nil end
+	if not IsInGroup() and IsResting() then return nil end
+	local me, first, n = false, nil, 0
+	for _, u in ipairs(groupUnits()) do
+		if u == "player" or plain(UnitIsUnit(u, "player")) then
+			me = unitHasShout("player") == false
+		elseif UnitExists(u) and plain(UnitIsConnected(u)) and not unitDead(u)
+			and plain(UnitIsPlayer(u)) and plain(UnitIsVisible(u)) and unitHasShout(u) == false then
+			n = n + 1
+			first = first or unitName(u)
+		end
+	end
+	if me then return "Battle Shout" end
+	if n == 0 then return nil end
+	if n == 1 and first then return "Battle Shout: " .. first end
+	return ("Battle Shout: %d missing"):format(n)
+end
+local shoutText, shoutAt = nil, 0
+local function readShout()
+	-- (a raid is 40 lookups: once a second is plenty)
+	if GetTime() - shoutAt >= 1 or aurasHidden() then shoutAt, shoutText = GetTime(), shoutProblem() end
+	if not lasting("shout", shoutText and true or nil, 2) or not shoutText then return nil end
+	return { { ns.spellTexture(BATTLE_SHOUT, 132333), shoutText, 1 } }
+end
+
+---------------------------------------------------------------------------
 -- Driver
 ---------------------------------------------------------------------------
 local test = 0       -- GetTime() a test ends
@@ -615,6 +771,10 @@ local function refresh(full)
 		show("deadly", { { ns.spellTexture(SOTF, 136094), ("%.1f"):format(left % LEAD), 1 } })
 		show("feign", { { ns.spellTexture(FEIGN, 132293), "Feign: poison", 1 } })
 		show("potion", { { C_Item.GetItemIconByID and C_Item.GetItemIconByID(POTIONS[1]) or 134729, "Light's Potential", 1 } })
+		show("aura", { { ns.spellTexture(PALADIN_AURAS[1], 135893), "No aura", 1 } })
+		show("pet", { { ns.spellTexture(CALL_PET, 132161), "No pet", 1 } })
+		show("stance", { { ns.spellTexture(DEFENSIVE_STANCE, 132349), "In Defensive Stance", 1 } })
+		show("shout", { { ns.spellTexture(BATTLE_SHOUT, 132333), "Battle Shout: 2 missing", 1 } })
 		showBrez({ tex = ns.spellTexture(REBIRTH, 136080), count = 1, hasCount = true,
 			label = "Battle rez: |cff66ff661|r  |cffff6655Test +1|r" })
 		return
@@ -624,6 +784,10 @@ local function refresh(full)
 		showBrez(readBrez())
 		show("feign", readFeign())
 		show("potion", readPotion())
+		show("aura", readAura())
+		show("pet", readPet())
+		show("stance", readStance())
+		show("shout", readShout())
 	end
 end
 
@@ -663,7 +827,7 @@ end)
 for _, e in ipairs({ "PLAYER_LOGIN", "MODIFIER_STATE_CHANGED", "PLAYER_REGEN_DISABLED", "UNIT_AURA",
 	"SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_CHARGES", "BAG_UPDATE_COOLDOWN", "BAG_UPDATE_DELAYED",
 	"ENCOUNTER_TIMELINE_EVENT_ADDED", "PLAYER_ENTERING_WORLD", "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED",
-	"UNIT_SPELLCAST_SUCCEEDED" }) do
+	"UNIT_SPELLCAST_SUCCEEDED", "UPDATE_SHAPESHIFT_FORM", "UPDATE_SHAPESHIFT_FORMS" }) do
 	pcall(ev.RegisterEvent, ev, e)
 end
 ns.OnFeatureChanged(function() dirty = true end)

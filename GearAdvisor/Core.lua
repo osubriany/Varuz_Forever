@@ -324,6 +324,25 @@ local function statsIn(text)
 	return r, agi, ce
 end
 
+-- What an item adds only beside one of certain others (a set bonus, an embellishment
+-- that boosts another): with = { items = { itemID, ... }, share, aoeShare }
+local function pairWith(d, p, scale)
+	local w = { flat = d.share * p.baseDps * scale, flatAoe = (d.aoeShare or d.share) * p.baseDps * scale }
+	for _, id in ipairs(d.items) do w[id] = true end
+	return w
+end
+local function pairBonus(set, aoe)
+	local v = 0
+	for _, it in pairs(set) do
+		if it.with then
+			for _, o in pairs(set) do
+				if o.id and it.with[o.id] then v = v + (aoe and it.with.flatAoe or it.with.flat) break end
+			end
+		end
+	end
+	return v
+end
+
 local items = {} -- link -> info
 
 -- Reading an item off its tooltip lines instead of its link. The Great Vault
@@ -396,12 +415,34 @@ local function effectRate(lines, p)
 	return damage and RATE.damage or RATE.mixed
 end
 
+-- An item's tooltip can come back half loaded: only a red "Retrieving item
+-- information" line, or everything but the enchant. Kept as it was, that made a
+-- worn piece "not for this spec" and asked for the enchant it already had. So
+-- it's "not loaded yet" for up to HALF_WAIT seconds, and looked at again.
+local HALF_WAIT, HALF_KEEP = 10, 60
+local halfSince = {} -- link -> when it was first seen half loaded
+local function halfLoaded(link, data)
+	local lines = type(data) == "table" and type(data.lines) == "table" and data.lines or {}
+	local enchanted = (tonumber(link:match("item:%d+:(%d+)")) or 0) > 0
+	local LT = Enum and Enum.TooltipDataLineType or {}
+	local half = #lines == 0
+	for _, line in ipairs(lines) do
+		local t = line.leftText
+		if type(t) == "string" and not isSecret(t) then
+			if RETRIEVING_ITEM_INFO and t:find(RETRIEVING_ITEM_INFO, 1, true) then half = true end
+			if t:find("^Enchanted:") or (LT.ItemEnchantmentPermanent and line.type == LT.ItemEnchantmentPermanent) then enchanted = false end
+		end
+	end
+	return half or enchanted
+end
+
 local function readItem(link, tip)
 	if type(link) ~= "string" or isSecret(link) then return nil end
 	local tipName, tipIlvl, tipLoc
 	if tip then tipName, tipIlvl, tipLoc = tipItem(tip) end
 	local key = tip and ("tip|" .. tostring(tipName) .. "|" .. tostring(tipIlvl) .. "|" .. link) or link
 	local it = items[key]
+	if it and it.rereadAt and GetTime() > it.rereadAt then it, items[key], halfSince[link] = nil, nil, nil end
 	if it ~= nil then return it or nil end
 	local p = GA.Profile()
 	if not p then return nil end
@@ -448,11 +489,24 @@ local function readItem(link, tip)
 	if grip or (p.dualWield and equipLoc == "INVTYPE_WEAPON") then slots = EITHER_HAND end
 	if not tip then ilvl = plain(safe(C_Item.GetDetailedItemLevelInfo or GetDetailedItemLevelInfo, link)) or ilvl end
 	local itemID = (not tip) and tonumber(link:match("item:(%d+)")) or nil
+	local data = tip or (C_TooltipInfo and C_TooltipInfo.GetHyperlink and safe(C_TooltipInfo.GetHyperlink, link))
+	local rereadAt
+	if not tip and C_TooltipInfo and halfLoaded(link, data) then
+		halfSince[link] = halfSince[link] or GetTime()
+		if GetTime() - halfSince[link] < HALF_WAIT then
+			GA.readFail[link] = "tooltip still loading"
+			if itemID and C_Item.RequestLoadItemDataByID then safe(C_Item.RequestLoadItemDataByID, itemID) end
+			if GA.LookAgain then GA.LookAgain() end
+			return nil
+		end
+		rereadAt = GetTime() + HALF_KEEP -- (take what there is for now)
+	elseif not tip then halfSince[link] = nil end
 	it = { link = link, id = itemID, name = name, ilvl = ilvl or 0, slots = slots, equipLoc = equipLoc, setID = plain(setID),
 		agi = 0, wdps = 0, sockets = 0, r = { crit = 0, haste = 0, mastery = 0, vers = 0 },
 		procs = {}, flat = 0, flatAoe = 0, notes = {}, setProcs = {} }
 	-- (a tooltip doesn't give the kind; for a class with wands it can only be one)
 	it.grip = grip
+	it.rereadAt = rereadAt
 	it.wand = equipLoc == "INVTYPE_RANGEDRIGHT" and (subclassID == 19 or (not subclassID and p.weaponSub and p.weaponSub[19])) or nil
 	-- usable by this spec?
 	local usable = true
@@ -484,7 +538,6 @@ local function readItem(link, tip)
 	if classID == 2 and plain(rarity) == 6 then it.sockets = 0 end
 	-- tooltip: track, unique, embellished, red text, effects
 	local known = itemID and p.known[itemID]
-	local data = tip or (C_TooltipInfo and C_TooltipInfo.GetHyperlink and safe(C_TooltipInfo.GetHyperlink, link))
 	local effectLines, setLines = {}, {}
 	local gemLines, enchText = {}, nil
 	local LT = Enum and Enum.TooltipDataLineType or {}
@@ -499,7 +552,7 @@ local function readItem(link, tip)
 			end
 			if text:find(UNIQUE, 1, true) then it.unique = true end
 			if text:find("Embellished") then it.emb = true end
-			if col and type(col.r) == "number" and not isSecret(col.r) and col.r > 0.95 and col.g < 0.2 and col.b < 0.2 then
+			if col and not (RETRIEVING_ITEM_INFO and text:find(RETRIEVING_ITEM_INFO, 1, true)) and type(col.r) == "number" and not isSecret(col.r) and col.r > 0.95 and col.g < 0.2 and col.b < 0.2 then
 				usable = false
 			end
 			if text:find("^Use:") or text:find("^Equip:") then effectLines[#effectLines + 1] = text end
@@ -526,6 +579,7 @@ local function readItem(link, tip)
 		else scale = it.fxRate ^ ((it.ilvl or known.refIlvl) - known.refIlvl) end
 		it.flat = known.share * p.baseDps * scale
 		it.flatAoe = known.aoeShare and known.aoeShare * p.baseDps * scale or it.flat * (known.aoe or 1)
+		if known.with then it.with = pairWith(known.with, p, scale) end
 		it.known = known.note
 		it.knownRank = known.rank
 	else
@@ -540,6 +594,7 @@ local function readItem(link, tip)
 			if emb then
 				it.emb = true
 				it.notes[#it.notes + 1] = emb.note
+				if emb.with then it.with = pairWith(emb.with, p, 1) end
 				if emb.share then
 					it.flat = it.flat + emb.share * p.baseDps
 					it.flatAoe = it.flatAoe + emb.share * p.baseDps
@@ -811,7 +866,7 @@ function scoreSet(set)
 		end
 	end
 	if emb > p.maxEmbellish then return -math.huge end
-	local score = agi * w.agility + wdps + flat + sockets * p.socket * p.baseDps
+	local score = agi * w.agility + wdps + flat + pairBonus(set, aoe) + sockets * p.socket * p.baseDps
 	for _, s in ipairs(SECONDARY) do score = score + goalAdjust(s, effectivePoints(s, r[s]), w[s], p) end
 	for _, it in pairs(set) do
 		for _, e in ipairs(it.procs) do score = score + procValue(e, r, w) end
@@ -1415,8 +1470,10 @@ function GA.Explain(it, slot, mode)
 	local w = GA.Weights(mode)
 	local before, tierB, rB = scoreSet(set)
 	rB = copyR(rB)
+	local together = pairBonus(set, mode == "aoe")
 	set[slot] = it
 	local after, tierA, rA = scoreSet(set)
+	together = pairBonus(set, mode == "aoe") - together
 	set[slot] = old
 	scoring = was
 	if after == -math.huge then return "can't be worn with your set (unique-equipped)" end
@@ -1436,13 +1493,14 @@ function GA.Explain(it, slot, mode)
 		if tierB >= need then tierShare = tierShare - share end
 	end
 	local tier = tierShare * p.baseDps
-	local stats = (after - before) - agi - eff - sock - tier
+	local stats = (after - before) - agi - eff - sock - tier - together
 	local function add(v, label)
 		if math.abs(pc(v)) >= 0.05 then parts[#parts + 1] = ("%+.1f%% %s"):format(pc(v), label) end
 	end
 	add(agi, perDps > 0 and (GA.PrimaryName() .. " and weapon damage") or GA.PrimaryName())
 	add(stats, "secondary stats (after DR)")
 	add(eff, it.known and "effect (calibrated)" or "effect")
+	add(together, "works with another piece")
 	add(tier, ("tier (%d to %d pieces)"):format(tierB, tierA))
 	add(sock, "socket")
 	if #parts == 0 then return "about the same" end
@@ -1578,6 +1636,8 @@ end
 -- The profile's option an existing enchant is (by its name, or same stats).
 local function optionFor(p, slot, it, e)
 	local g = enchantGroup(slot, it)
+	-- (there is one, but its name couldn't be read: taken as the right one)
+	if not e.text then return g and p.enchants[g] and p.enchants[g][1] or nil end
 	for _, o in ipairs(g and p.enchants[g] or {}) do
 		if (o.match and e.text and e.text:find(o.match, 1, true)) or sameStats(e, o) then return o end
 	end
@@ -1757,7 +1817,7 @@ function finish(mode, r, wornSet)
 		local o = want.ench
 		if o then
 			local e = it.ench
-			local same = e and ((o.match and e.text and e.text:find(o.match, 1, true)) or sameStats(e, o))
+			local same = e and (not e.text or (o.match and e.text:find(o.match, 1, true)) or sameStats(e, o))
 			if not same then
 				if not o.noDps then
 					todo[#todo + 1] = { slot = want.slot, it = it, kind = "ench", to = o.name, opt = o, from = e and e.text,
@@ -1853,7 +1913,7 @@ ev:SetScript("OnEvent", function(_, event)
 		lastCrests = sig
 		if first then return end
 	end
-	if event == "PLAYER_SPECIALIZATION_CHANGED" or event == "PLAYER_LEVEL_UP" then wipe(items) wipe(weightCache) end
+	if event == "PLAYER_SPECIALIZATION_CHANGED" or event == "PLAYER_LEVEL_UP" then wipe(items) wipe(halfSince) wipe(weightCache) end
 	dirty = true
 	unreadTries = 0
 	lastEvent = GetTime()
@@ -1862,8 +1922,20 @@ ev:SetScript("OnEvent", function(_, event)
 	C_Timer.After(1.5, settle)
 end)
 
+-- Something was only half loaded: solve again in a moment.
+local lookAgain = false
+function GA.LookAgain()
+	if lookAgain then return end
+	lookAgain = true
+	C_Timer.After(2, function()
+		lookAgain = false
+		dirty = true
+		if not InCombatLockdown() then startSolve() end
+	end)
+end
+
 function GA.Invalidate(full)
-	if full then wipe(items) end
+	if full then wipe(items) wipe(halfSince) end
 	wipe(weightCache)
 	dirty = true
 end

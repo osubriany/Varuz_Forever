@@ -147,10 +147,15 @@ local FEATURES = {
 	{ key = "defensiveReminder", short = "defensive before deadly hits", label = "Defensive before deadly abilities", desc = "Hunter. About 3 seconds before a boss ability the game's encounter timeline marks Deadly, a Survival of the Fittest icon shows beside your character with the seconds left (Aspect of the Turtle while Survival is on cooldown). Shift-drag to move the column. Test: /varuz remind timeline" },
 	{ key = "feignReminder", short = "Feign Death for poison/disease", label = "Feign Death for poisons and diseases", desc = "Hunter. While a poison or disease is on you and Feign Death is ready, its icon shows beside your character: with Emergency Salve, Feign Death clears them. Test: /varuz remind test" },
 	{ key = "potionReminder", short = "potion during Bloodlust", label = "Light's Potential during Bloodlust", desc = "While Bloodlust (or Heroism, Time Warp, Primal Rage, drums...) is on you, you carry Light's Potential, it is off cooldown and you have not drunk one, its icon shows beside your character" },
+	{ key = "auraReminder", short = "paladin with no aura on", label = "Paladin aura missing", desc = "Paladin. While none of your own auras (Devotion, Concentration, Crusader) is on, a No aura icon shows beside your character, in and out of fights. Another paladin's aura doesn't count. Hidden while you are dead or on a flight path. Test: /varuz remind test" },
+	{ key = "petReminder", short = "hunter pet missing or dead", label = "Hunter pet missing or dead", desc = "Hunter. While you have no pet out, or it is dead, an icon shows beside your character, in and out of fights. Marksmanship only gets it with the Unbreakable Bond talent. Hidden while you are mounted, in a vehicle, on a flight path or dead. Test: /varuz remind test" },
+	{ key = "stanceReminder", short = "warrior in the wrong stance", label = "Warrior in the wrong stance", desc = "Warrior. An icon shows beside your character when you are in Defensive Stance as Arms or Fury, out of Defensive Stance as Protection, or in no stance. In a fight, Arms and Fury get 10 seconds first, since Defensive Stance is also a way to survive a hit. Test: /varuz remind test" },
+	{ key = "shoutReminder", short = "Battle Shout missing", label = "Battle Shout missing", desc = "Warrior. While you or a group member near you lacks Battle Shout, its icon shows beside your character with who needs it. Only between fights: in combat, and during a whole Mythic+ key, the game hides buffs from addons. Quiet while mounted, and in towns when you are alone. Test: /varuz remind test" },
 	{ key = "fightReport", short = "grades after each boss", label = "Fight report", desc = "After each dungeon or raid boss (and at the end of a Mythic+ key) a report grades you and every group member: damage for your item level, avoidable damage taken, time alive, interrupts and dispels. It says where the team lost the most (worst mechanics and who got hit, deaths and what killed them, kick share) and who struggled with what. Every report is kept per boss and key, so Trends shows how you, the team and the people you play with are improving. Reads the game's damage meter after the fight. /varuz report, /varuz trends" },
 	{ key = "healerFrames", short = "click to heal", label = "Healer frames", desc = "Click-to-heal party and raid frames, only while your spec is a healer: left heal, right group heal, middle heal over time or shield, Shift-left emergency heal, Shift-right external, Ctrl-left dispel. Shows dispellable debuffs, your heals over time, incoming heals and range. /varuz heal sets the clicks, size and spot; /varuz heal test 5, 20 or 40 previews them. While they're up, the Varuz party and raid frames step aside" },
 	{ key = "pullTimer", short = "/pull and /break", label = "Pull and break timers", desc = "/pull 10 starts a pull timer the whole group sees: people with DBM, with BigWigs or with neither. /break 5 calls a 5 minute break that DBM and BigWigs users see too. 0 cancels either. A bar shows the time left, whoever started it; Shift-drag moves it. Off while DBM or BigWigs is loaded, which show the same timers. Takes a reload to turn on", conflict = { "DBM-Core", "BigWigs" } },
 	{ key = "groupFinder", short = "best groups, ranked for you", label = "Group finder: best groups", desc = "Beside the game's group finder, the groups you searched for are ranked for you. Gear puts the dungeons with your best loot first (from GearAdvisor), Score the ones that would raise your Mythic+ score most, both at key levels that are realistic for your item level and past keys. Click dungeons to look for only those, filter with one click, and double-click a group to sign up. While your own group is listed, it ranks the applicants" },
+	{ key = "tankRoute", short = "this pull and the next", label = "Tank route", desc = "In a dungeon, while you tank: a map with this pull in gold, the next in blue and an arrow between them, what is in each, what to interrupt, and the enemy count after it. It moves on by itself from the enemy count, deaths and boss kills; Next and Back put it right. Follows Mythic Dungeon Tools routes: pick or paste them in Routes. Two keys mark this pull and the next one (Keybindings > Varuz Forever). Needs Mythic Dungeon Tools installed (it can be turned off)" },
 	{ key = "rezList", short = "click a name to rez", label = "Resurrect list", desc = "In a group, for classes that can resurrect: whoever is dead shows in a small list. Click a name to resurrect them: your battle rez in a fight, your normal one otherwise. The number is the group's battle rezzes left. Drag it outside fights to move it", conflict = "AutoQuest" },
 	{ key = "brezReminder", short = "battle rez when someone dies", label = "Battle rez when someone is dead", desc = "While you or a group member is dead (not released) and a Druid, Death Knight, Warlock or Paladin in the group is alive, a battle rez icon shows beside your character with who died. In raids, Mythic+ and boss fights it shows the shared charges, or the time until the next one. Elsewhere it shows your own battle rez cooldown, or who can rez. Test: /varuz remind test" },
 	-- Bags & loot
@@ -683,7 +688,9 @@ local CATEGORIES = {
 		"markerWheel",
 		{ "raidCallouts", children = {}, button = { label = "Browse", click = function() if ns.RaidCallouts then ns.RaidCallouts.Toggle() end end } },
 		"guildRoster",
-		"defensiveReminder", "feignReminder", "potionReminder", "brezReminder", "groupFinder", "rezList", "pullTimer", "fightReport",
+		"defensiveReminder", "feignReminder", "potionReminder", "auraReminder", "petReminder", "stanceReminder", "shoutReminder", "brezReminder", "groupFinder",
+		{ "tankRoute", children = {}, button = { label = "Routes", click = function() if ns.TankRoute then ns.TankRoute.TogglePicker() end end } },
+		"rezList", "pullTimer", "fightReport",
 		{ "healerFrames", children = {}, button = { label = "Set up", click = function() if ns.HealerFrames and ns.HealerFrames.Toggle then ns.HealerFrames.Toggle() end end } },
 	} },
 	{ "Travel", {
@@ -1206,6 +1213,9 @@ ns.VaruzCommands = {
 	{ cmd = "/varuz rc", about = "Raid callouts: every callout by raid, dungeon and boss, with a Test button. /rc turns them on or off." },
 	{ cmd = "/pull <seconds>", about = "Pull timer for the group; works with DBM and BigWigs. /pull is 10 seconds, /pull 0 cancels." },
 	{ cmd = "/break <minutes>", about = "Break timer for the group; works with DBM and BigWigs. /break 0 cancels." },
+	{ cmd = "/varuz route", about = "Tank routes: pick or paste a Mythic Dungeon Tools route for each dungeon. /varuz route show, hide, next, back, reset (the panel's spot)." },
+	{ cmd = "/varuz route look <dungeon>", about = "Look through a dungeon's tank route from anywhere, with Next and Back. Part of the name is enough: /varuz route look kings." },
+	{ cmd = "/varuz route test", about = "What the game let addons read in your last recorded Mythic+ key. /varuz route start and stop turn the recording on and off." },
 	{ cmd = "/varuz ring", about = "Set up the radial ring: drag spells, mounts, macros and items onto it." },
 	{ cmd = "/varuz minimapreset", about = "Put the minimap back in the top-right corner." },
 	{ cmd = "/varuz minimapdebug", about = "Where the minimap and its cluster are, and the saved spot." },
@@ -1214,7 +1224,7 @@ ns.VaruzCommands = {
 	{ cmd = "/varuz bossdebug", about = "Target a mob: what the game tells addons about it." },
 	{ cmd = "/varuz markdebug", about = "What the game says about your target's raid marker." },
 	{ cmd = "/varuz wheeldebug", about = "Whether the marker wheel's macro lines ran." },
-	{ cmd = "/varuz gear [aoe | st | equip [st|aoe] | auto on|off | loadout st|aoe|clear | reset | weight <stat> <n>]", about = "GearAdvisor: your best single-target and AoE sets from what you carry, what to keep, and Apply buttons for the gems and enchants in your bags (Beast Mastery Hunter, Frost Mage, Havoc Demon Hunter, Holy Priest and all three Warrior specs)." },
+	{ cmd = "/varuz gear [aoe | st | equip [st|aoe] | auto on|off | loadout st|aoe|clear | reset | weight <stat> <n>]", about = "GearAdvisor: your best single-target and AoE sets from what you carry, what to keep, and Apply buttons for the gems and enchants in your bags (Beast Mastery Hunter, Frost Mage, Havoc Demon Hunter, Holy Priest, all three Warrior specs, and Retribution and Protection Paladin)." },
 	{ cmd = "/varuz flighttimer [reset]", about = "What the flight timer knows; reset puts its panel back in the middle." },
 	{ cmd = "/varuz questheight <pixels>", about = "The tallest the quest list gets before it scrolls. 0 goes to the bottom of the screen." },
 	{ cmd = "/varuz resetquests", about = "Put the quest list back in its default spot." },
@@ -1340,6 +1350,8 @@ SlashCmdList.VARUZFOREVER = function(msg)
 		if ns.LootSummary then ns.LootSummary.Command(msg == "loot demo" and "demo" or nil) end
 	elseif msg == "rc" or msg == "callouts" then
 		if ns.RaidCallouts then ns.RaidCallouts.Toggle() end
+	elseif msg == "route" or msg:match("^route ") then
+		if ns.TankRoute then ns.TankRoute.Command(msg:match("^route%s+(.+)$")) end
 	elseif msg == "ring" then
 		if ns.Radial then ns.Radial.ToggleEditor() end
 	elseif msg == "minimapreset" then
