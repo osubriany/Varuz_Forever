@@ -340,12 +340,12 @@ ns.OnFeatureChanged(function(key)
 	end
 end)
 
--- /varuz gear lootalert: a sample card (your best drop from Where to get it)
+-- /varuz gear lootalert: a sample card (your best drop from the Loot tab)
 function GA.LootAlertTest()
 	local L = GA.Loot
 	local e = L and L.items and L.items[1]
 	if not e then
-		print(P .. "open Where to get it first, so there's a drop to show.")
+		print(P .. "open the Loot tab first, so there's a drop to show.")
 		return
 	end
 	local gains = {}
